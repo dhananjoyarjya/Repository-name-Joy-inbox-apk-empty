@@ -9,34 +9,14 @@ const {
   sendWhatsAppText
 } = require("../src/whatsapp");
 
-function createDb(message) {
-  return {
-    collection: (collectionName) => {
-      assert.equal(collectionName, "chats");
-      return {
-        doc: (chatId) => {
-          assert.equal(chatId, "+15551230000");
-          return {
-            collection: (subcollectionName) => {
-              assert.equal(subcollectionName, "messages");
-              return {
-                doc: (documentId) => ({
-                  get: async () => ({
-                    exists: documentId === "firestore-original-id",
-                    id: "firestore-original-id",
-                    data: () => message
-                  })
-                })
-              };
-            }
-          };
-        }
-      };
-    }
+function lookupFor(message) {
+  return async (chatId, messageId) => {
+    assert.equal(chatId, "+15551230000");
+    return messageId === "original-message-id" ? message : null;
   };
 }
 
-test("reply resolution persists authoritative quote metadata and sends WhatsApp context", async (t) => {
+test("reply resolution reads the original message through the DynamoDB adapter and sends WhatsApp context", async (t) => {
   const originalFetch = global.fetch;
   const originalToken = process.env.WHATSAPP_ACCESS_TOKEN;
   const originalPhoneNumberId = process.env.PHONE_NUMBER_ID;
@@ -52,26 +32,26 @@ test("reply resolution persists authoritative quote metadata and sends WhatsApp 
 
   for (const direction of ["incoming", "outgoing"]) {
     const requestBody = {
-      replyToMessageId: "firestore-original-id",
-      contextMessageId: "firestore-original-id",
+      replyToMessageId: "original-message-id",
+      contextMessageId: "original-message-id",
       replyToMessageText: "untrusted client text",
       replyToMessageType: "unknown",
       replyToMessageSender: "untrusted sender"
     };
     const reply = await resolveReplyContext(
-      createDb({
+      "+15551230000",
+      requestBody,
+      lookupFor({
         messageId: "wa-original-id",
         direction,
         type: "text",
         text: "original text",
         sender: "+15551230000"
-      }),
-      "+15551230000",
-      requestBody
+      })
     );
 
     assert.deepEqual(getReplyMessageFields(reply), {
-      replyToMessageId: "firestore-original-id",
+      replyToMessageId: "original-message-id",
       replyToMessageText: "original text",
       replyToMessageSender: direction === "outgoing" ? "You" : "+15551230000",
       replyToMessageType: "text"
@@ -85,11 +65,7 @@ test("reply resolution persists authoritative quote metadata and sends WhatsApp 
         json: async () => ({ messages: [{ id: "wa-reply-id" }] })
       };
     };
-    await sendWhatsAppText(
-      "+15551230000",
-      "reply text",
-      reply.contextMessageId
-    );
+    await sendWhatsAppText("+15551230000", "reply text", reply.contextMessageId);
     assert.equal(sentPayload.context.message_id, "wa-original-id");
 
     await sendWhatsAppMedia(
@@ -104,21 +80,17 @@ test("reply resolution persists authoritative quote metadata and sends WhatsApp 
   }
 });
 
-test("reply resolution uses the Firestore document ID when legacy records omit messageId", async () => {
+test("reply resolution falls back to the DynamoDB message key when legacy records omit messageId", async () => {
   const reply = await resolveReplyContext(
-    createDb({
-      direction: "incoming",
-      type: "image",
-      text: ""
-    }),
     "+15551230000",
-    { replyToMessageId: "firestore-original-id" }
+    { replyToMessageId: "original-message-id" },
+    lookupFor({ direction: "incoming", type: "image", text: "" })
   );
 
-  assert.equal(reply.messageDocumentId, "firestore-original-id");
-  assert.equal(reply.contextMessageId, "firestore-original-id");
+  assert.equal(reply.messageDocumentId, "original-message-id");
+  assert.equal(reply.contextMessageId, "original-message-id");
   assert.deepEqual(getReplyMessageFields(reply), {
-    replyToMessageId: "firestore-original-id",
+    replyToMessageId: "original-message-id",
     replyToMessageText: "",
     replyToMessageSender: "+15551230000",
     replyToMessageType: "image"
@@ -126,8 +98,14 @@ test("reply resolution uses the Firestore document ID when legacy records omit m
 });
 
 test("messages without a reply reference keep normal send behavior", async () => {
-  const reply = await resolveReplyContext(createDb({}), "+15551230000", {});
-
+  const reply = await resolveReplyContext("+15551230000", {});
   assert.equal(reply, null);
   assert.deepEqual(getReplyMessageFields(reply), {});
+});
+
+test("reply resolution rejects missing original messages", async () => {
+  await assert.rejects(
+    resolveReplyContext("+15551230000", { replyToMessageId: "missing-id" }, lookupFor(null)),
+    (error) => error.statusCode === 404
+  );
 });
