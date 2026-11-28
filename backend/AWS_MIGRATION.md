@@ -13,13 +13,13 @@ The deployed table identified in the project notes is `JoyInboxMessages`, with s
 `src/dynamodb.js` supplies AWS SDK v3 document-client operations for chat metadata and message records. It uses the Lambda execution role and the existing table name; it does not embed AWS access keys.
 
 ## Important migration boundary
-The inbound WhatsApp webhook now writes incoming message records, chat metadata/unread counts, contact updates, greeting settings/state, and delivery-status changes through the DynamoDB adapter. The chat-state, message-pin, message-delete, chat-delete, greeting-settings, media-retrieval, outgoing text-send, and outgoing media-send API paths now use DynamoDB/S3 adapters. The text-send and media-send reply-context lookup now use DynamoDB. Legacy owner authentication and FCM token/notification paths still depend on Firebase. Do not remove Firebase packages, Firebase auth, or Firestore rules until the remaining API and frontend paths have been migrated and tested. Do not switch production traffic yet.
+The inbound WhatsApp webhook now writes incoming message records, chat metadata/unread counts, contact updates, greeting settings/state, and delivery-status changes through the DynamoDB adapter. The chat-state, message-pin, message-delete, chat-delete, greeting-settings, media-retrieval, outgoing text-send, and outgoing media-send API paths now use DynamoDB/S3 adapters. The text-send and media-send reply-context lookup now use DynamoDB. Owner API authentication now verifies Cognito access JWTs and checks the configured owner subject. The FCM token/notification paths still depend on Firebase. Do not remove Firebase packages, Firebase auth, or Firestore rules until the remaining API and frontend paths have been migrated and tested. Do not switch production traffic yet.
 
 ## Remaining work
 1. Complete deleted-chat tombstone administration and migrate remaining chat/message API reads and writes to DynamoDB.
 2. Verify send-request idempotency and DynamoDB reply-context lookup against integration tests.
 3. Audit and migrate any remaining Firestore-backed API paths.
-4. Replace Firebase ID-token verification with Cognito JWT verification.
+4. Configure Cognito user pool/app client and set `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and `COGNITO_OWNER_SUB` on Lambda; migrate the frontend login flow to obtain Cognito access tokens.
 5. Replace frontend Firebase Auth and Firestore listeners with authenticated AWS API calls.
 6. Replace FCM with an agreed AWS push channel and migrate device registration.
 7. Add retention/TTL policy only after the required retention period is confirmed.
