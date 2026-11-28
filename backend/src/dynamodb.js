@@ -66,9 +66,9 @@ async function putChat(chatId, attributes, { createOnly = false } = {}) {
     throw new Error("Chat attributes must be an object.");
   }
   const item = {
+    ...attributes,
     ...chatKey(chatId),
     entityType: "CHAT",
-    ...attributes,
     updatedAt: new Date().toISOString()
   };
   await getDocumentClient().send(new PutCommand({
