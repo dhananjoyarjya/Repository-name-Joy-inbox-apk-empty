@@ -117,7 +117,7 @@ async function putMessage(chatId, message, { createOnly = false } = {}) {
     ...message,
     ...messageKey(chatId, timestamp, messageId),
     entityType: "MESSAGE",
-    chatId: chatId.replace(/^\\+/, ""),
+    chatId: chatId.replace(/^\+/, ""),
     timestamp: timestamp.toISOString()
   };
   await getDocumentClient().send(new PutCommand({
@@ -305,7 +305,7 @@ async function saveIncomingMessage(chatId, message, chatUpdates) {
     ...message,
     ...messageKey(chatId, timestamp, message.messageId),
     entityType: "MESSAGE",
-    chatId: chatId.replace(/^\\+/, ""),
+    chatId: chatId.replace(/^\+/, ""),
     timestamp: timestamp.toISOString()
   };
   const now = new Date().toISOString();
@@ -339,7 +339,7 @@ async function saveIncomingMessage(chatId, message, chatUpdates) {
             ExpressionAttributeNames: { "#entity": "entityType" },
             ExpressionAttributeValues: {
               ":chat": "CHAT",
-              ":phone": chatId.replace(/^\\+/, ""),
+              ":phone": chatId.replace(/^\+/, ""),
               ":name": String(chatUpdates.customerName || chatId),
               ":lastMessage": String(chatUpdates.lastMessage || ""),
               ":messageTime": timestamp.toISOString(),
