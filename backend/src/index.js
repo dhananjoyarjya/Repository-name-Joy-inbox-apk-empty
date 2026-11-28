@@ -31,7 +31,18 @@ const {
   claimSendRequest,
   markSendRequestFailed
 } = require("./sendRequests");
-const { completeSendRequest } = require("./dynamodb");
+const {
+  completeSendRequest,
+  getChat: getDynamoChat,
+  updateChat: updateDynamoChat,
+  getMessage: getDynamoMessage,
+  updateMessage: updateDynamoMessage,
+  deleteMessages: deleteDynamoMessages,
+  markChatDeleted,
+  finishChatDeletion,
+  getGreetingSettings: getDynamoGreetingSettings,
+  saveGreetingSettings: saveDynamoGreetingSettings
+} = require("./dynamodb");
 const {
   getDeviceDocument,
   isValidFcmToken,
@@ -333,19 +344,11 @@ async function updateChatState(event) {
     });
   }
 
-  const chatRef = getDb().collection("chats").doc(chatId);
-  const snapshot = await chatRef.get();
-
-  if (!snapshot.exists) {
-    return jsonResponse(event, 404, {
-      error: "Conversation was not found."
-    });
+  const existingChat = await getDynamoChat(chatId);
+  if (!existingChat) {
+    return jsonResponse(event, 404, { error: "Conversation was not found." });
   }
-
-  await chatRef.update({
-    ...updates,
-    updatedAt: new Date()
-  });
+  await updateDynamoChat(chatId, updates);
 
   return jsonResponse(event, 200, { success: true });
 }
@@ -370,20 +373,11 @@ async function updateMessageState(event) {
     });
   }
 
-  const messageRef = getDb()
-    .collection("chats")
-    .doc(body.chatId)
-    .collection("messages")
-    .doc(body.messageId);
-  const snapshot = await messageRef.get();
-  if (!snapshot.exists) {
-    return jsonResponse(event, 404, { error: "Message was not found." });
-  }
-
-  await messageRef.update({
+  const message = await getDynamoMessage(body.chatId, body.messageId);
+  if (!message) return jsonResponse(event, 404, { error: "Message was not found." });
+  await updateDynamoMessage(body.chatId, body.messageId, {
     pinned: body.pinned,
-    pinnedAt: body.pinned ? new Date() : null,
-    updatedAt: new Date()
+    pinnedAt: body.pinned ? new Date().toISOString() : null
   });
   return jsonResponse(event, 200, { success: true });
 }
@@ -414,35 +408,7 @@ async function deleteMessages(event) {
     });
   }
 
-  const db = getDb();
-  const chatRef = db.collection("chats").doc(body.chatId);
-  const messageRefs = body.messageIds.map((messageId) =>
-    chatRef.collection("messages").doc(messageId)
-  );
-  const mediaPaths = await db.runTransaction(async (transaction) => {
-    const chatSnapshot = await transaction.get(chatRef);
-    if (!chatSnapshot.exists) {
-      const error = new Error("Conversation was not found.");
-      error.statusCode = 404;
-      throw error;
-    }
-
-    const snapshots = await Promise.all(messageRefs.map((messageRef) => transaction.get(messageRef)));
-    if (snapshots.some((snapshot) => !snapshot.exists)) {
-      const error = new Error("One or more selected messages were not found in this conversation.");
-      error.statusCode = 404;
-      throw error;
-    }
-
-    const paths = [];
-    snapshots.forEach((snapshot, index) => {
-      const storagePath = snapshot.data().mediaStoragePath;
-      if (typeof storagePath === "string") paths.push(storagePath);
-      transaction.delete(messageRefs[index]);
-    });
-    return paths;
-  });
-
+  const mediaPaths = await deleteDynamoMessages(body.chatId, body.messageIds);
   for (const storagePath of mediaPaths) {
     try {
       await deleteMessageMedia(storagePath);
@@ -477,30 +443,12 @@ async function deleteChats(event) {
     });
   }
 
-  const db = getDb();
   const deletedChatIds = [];
   const errors = [];
-
   for (const chatId of body.chatIds) {
     try {
-      const deletionRef = db.collection("deletedChats").doc(chatId);
-      await deletionRef.set({
-        deletedAt: new Date(),
-        deletedBy: OWNER_UID,
-        deleting: true
-      });
-
-      const chatRef = db.collection("chats").doc(chatId);
-      await Promise.all([
-        db.recursiveDelete(chatRef.collection("messages")),
-        db.recursiveDelete(chatRef.collection("sendRequests"))
-      ]);
-      await chatRef.delete();
-      await deletionRef.set({
-        deletedAt: new Date(),
-        deletedBy: OWNER_UID,
-        deleting: false
-      });
+      const deletedAt = await markChatDeleted(chatId, OWNER_UID);
+      await finishChatDeletion(chatId, deletedAt, OWNER_UID);
       deletedChatIds.push(chatId);
     } catch (error) {
       console.error(`Chat deletion failed for ${chatId}:`, error);
