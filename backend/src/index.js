@@ -34,6 +34,7 @@ const {
 const {
   completeSendRequest,
   getChat: getDynamoChat,
+  putMessage: putDynamoMessage,
   updateChat: updateDynamoChat,
   getMessage: getDynamoMessage,
   updateMessage: updateDynamoMessage,
@@ -252,32 +253,26 @@ async function sendMessage(event) {
     throw error;
   }
 
-  const messageRef = chatRef.collection("messages").doc(result.messageId);
   const timestamp = new Date();
-  const batch = db.batch();
-  batch.set(messageRef, {
+  const persistenceStartedAt = Date.now();
+  await putDynamoMessage(chatId, {
     messageId: result.messageId,
     clientMessageId,
-    chatId,
     direction: "outgoing",
     type: "text",
     text: messageText,
     timestamp,
-    status: "sending",
+    status: "sent",
     source: body.source === "quick_reply" ? "quick_reply" : "manual",
     ...getReplyMessageFields(replyContext),
     sender: "owner"
-  });
-  batch.set(chatRef, {
+  }, { createOnly: true });
+  await updateDynamoChat(chatId, {
     customerPhone: chatId,
     lastMessage: messageText,
-    lastMessageAt: timestamp,
-    lastMessageDirection: "outgoing",
-    updatedAt: timestamp
-  }, { merge: true });
-
-  const persistenceStartedAt = Date.now();
-  await batch.commit();
+    lastMessageAt: timestamp.toISOString(),
+    lastMessageDirection: "outgoing"
+  });
   await completeSendRequest(claim.ref, result.messageId);
   logLatency("firestore_send_persistence_ms", persistenceStartedAt);
 
