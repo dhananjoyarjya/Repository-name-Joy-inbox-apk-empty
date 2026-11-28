@@ -114,10 +114,10 @@ async function putMessage(chatId, message, { createOnly = false } = {}) {
     : new Date(message.timestamp);
   const messageId = message.messageId;
   const item = {
+    ...message,
     ...messageKey(chatId, timestamp, messageId),
     entityType: "MESSAGE",
-    chatId: chatId.replace(/^\+/, ""),
-    ...message,
+    chatId: chatId.replace(/^\\+/, ""),
     timestamp: timestamp.toISOString()
   };
   await getDocumentClient().send(new PutCommand({
