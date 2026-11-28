@@ -22,18 +22,31 @@ const SUPPORTED_MEDIA_TYPES = new Set([
   "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 ]);
 
-function getStorageBucket() {
-  const bucketName =
-    process.env.FIREBASE_STORAGE_BUCKET ||
-    process.env.VITE_FIREBASE_STORAGE_BUCKET;
+const {
+  S3Client,
+  PutObjectCommand,
+  DeleteObjectCommand,
+  HeadObjectCommand,
+  GetObjectCommand
+} = require("@aws-sdk/client-s3");
+const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
-  if (!bucketName) {
-    throw new Error("FIREBASE_STORAGE_BUCKET is not configured.");
+let s3Client;
+function getS3Client() {
+  if (!s3Client) {
+    s3Client = new S3Client({
+      region: process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || "ap-south-1"
+    });
   }
+  return s3Client;
+}
 
-  return require("firebase-admin/storage")
-    .getStorage()
-    .bucket(bucketName);
+function getStorageBucket() {
+  const bucketName = process.env.S3_MEDIA_BUCKET;
+  if (!bucketName) {
+    throw new Error("S3_MEDIA_BUCKET is not configured.");
+  }
+  return bucketName;
 }
 
 function safeObjectId(value) {
@@ -107,17 +120,16 @@ async function saveMessageMedia(chatId, messageId, buffer, mimeType, filename) {
   const normalizedType = validateMedia(mimeType, buffer.length, MAX_INCOMING_BYTES);
   validateMediaContent(normalizedType, buffer);
   const storagePath = `messages/${safeChatId}/${safeMessageId}`;
-  const file = getStorageBucket().file(storagePath);
-
-  await file.save(buffer, {
-    resumable: false,
-    metadata: {
-      contentType: normalizedType,
-      metadata: {
-        originalName: String(filename || "").slice(0, 180)
-      }
-    }
-  });
+  await getS3Client().send(new PutObjectCommand({
+    Bucket: getStorageBucket(),
+    Key: storagePath,
+    Body: buffer,
+    ContentType: normalizedType,
+    Metadata: {
+      originalname: encodeURIComponent(String(filename || "").slice(0, 180))
+    },
+    ServerSideEncryption: "AES256"
+  }));
 
   return { storagePath, mimeType: normalizedType, size: buffer.length };
 }
@@ -191,7 +203,10 @@ async function deleteMessageMedia(storagePath) {
   ) {
     return;
   }
-  await getStorageBucket().file(storagePath).delete({ ignoreNotFound: true });
+  await getS3Client().send(new DeleteObjectCommand({
+    Bucket: getStorageBucket(),
+    Key: storagePath
+  }));
 }
 
 async function getSignedMediaUrl(storagePath) {
@@ -201,15 +216,25 @@ async function getSignedMediaUrl(storagePath) {
   ) {
     throw new Error("Media reference is invalid.");
   }
-  const file = getStorageBucket().file(storagePath);
-  const [exists] = await file.exists();
-  if (!exists) return null;
+  const bucket = getStorageBucket();
+  try {
+    await getS3Client().send(new HeadObjectCommand({
+      Bucket: bucket,
+      Key: storagePath
+    }));
+  } catch (error) {
+    if (error?.$metadata?.httpStatusCode === 404 || error?.name === "NotFound" || error?.name === "NoSuchKey") {
+      return null;
+    }
+    throw error;
+  }
 
   const expiresAt = Date.now() + 5 * 60 * 1000;
-  const [url] = await file.getSignedUrl({
-    action: "read",
-    expires: expiresAt
-  });
+  const url = await getSignedUrl(
+    getS3Client(),
+    new GetObjectCommand({ Bucket: bucket, Key: storagePath }),
+    { expiresIn: 300 }
+  );
 
   return { url, expiresAt };
 }
