@@ -51,6 +51,29 @@ function membershipKey(sub, workspaceId) {
   };
 }
 
+async function getWorkspaceForUser(sub) {
+  const workspaceId = workspaceIdForUser(sub);
+  const result = await getClient().send(new GetCommand({
+    TableName: getTableName(),
+    Key: membershipKey(sub, workspaceId),
+    ConsistentRead: true
+  }));
+  if (!result.Item || result.Item.status !== "active" || result.Item.userSub !== sub) return null;
+  const workspaceResult = await getClient().send(new GetCommand({
+    TableName: getTableName(),
+    Key: workspaceKey(workspaceId),
+    ConsistentRead: true
+  }));
+  const workspace = workspaceResult.Item;
+  if (!workspace || workspace.status !== "active" || workspace.ownerSub !== sub) return null;
+  return {
+    workspaceId,
+    role: result.Item.role,
+    status: workspace.status,
+    email: workspace.ownerEmail
+  };
+}
+
 async function provisionCustomerWorkspace(event) {
   if (!event || event.triggerSource !== "PostConfirmation_ConfirmSignUp") return event;
   const sub = normalizeUserSub(event.request?.userAttributes?.sub);
