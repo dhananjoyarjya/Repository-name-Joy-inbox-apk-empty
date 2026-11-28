@@ -286,6 +286,192 @@ async function markSendRequestFailed(ref, error) {
   }));
 }
 
+
+function ownerKey(ownerId, suffix) {
+  if (typeof ownerId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(ownerId)) {
+    throw new Error("A valid owner ID is required.");
+  }
+  return { PK: `OWNER#${ownerId}`, SK: suffix };
+}
+
+function deletedChatKey(chatId) {
+  const chat = chatKey(chatId);
+  return { PK: chat.PK, SK: "DELETED" };
+}
+
+async function saveIncomingMessage(chatId, message, chatUpdates) {
+  const timestamp = message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp);
+  const item = {
+    ...message,
+    ...messageKey(chatId, timestamp, message.messageId),
+    entityType: "MESSAGE",
+    chatId: chatId.replace(/^\\+/, ""),
+    timestamp: timestamp.toISOString()
+  };
+  const now = new Date().toISOString();
+  const chatKeyValue = chatKey(chatId);
+  try {
+    await getDocumentClient().send(new TransactWriteCommand({
+      TransactItems: [
+        {
+          ConditionCheck: {
+            TableName: getTableName(),
+            Key: deletedChatKey(chatId),
+            ConditionExpression: "attribute_not_exists(PK) OR (attribute_exists(deletedAt) AND deletedAt < :messageTime AND (attribute_not_exists(deleting) OR deleting = :false))",
+            ExpressionAttributeValues: {
+              ":messageTime": timestamp.toISOString(),
+              ":false": false
+            }
+          }
+        },
+        {
+          Put: {
+            TableName: getTableName(),
+            Item: item,
+            ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
+          }
+        },
+        {
+          Update: {
+            TableName: getTableName(),
+            Key: chatKeyValue,
+            UpdateExpression: "SET #entity = :chat, customerPhone = :phone, customerName = :name, lastMessage = :lastMessage, lastMessageAt = :messageTime, lastMessageDirection = :direction, updatedAt = :now ADD unreadCount :one",
+            ExpressionAttributeNames: { "#entity": "entityType" },
+            ExpressionAttributeValues: {
+              ":chat": "CHAT",
+              ":phone": chatId.replace(/^\\+/, ""),
+              ":name": String(chatUpdates.customerName || chatId),
+              ":lastMessage": String(chatUpdates.lastMessage || ""),
+              ":messageTime": timestamp.toISOString(),
+              ":direction": "incoming",
+              ":now": now,
+              ":one": 1
+            }
+          }
+        }
+      ]
+    }));
+    return true;
+  } catch (error) {
+    if (error.name === "TransactionCanceledException" || error.name === "ConditionalCheckFailedException") {
+      const existing = await getDocumentClient().send(new GetCommand({
+        TableName: getTableName(),
+        Key: messageKey(chatId, timestamp, message.messageId),
+        ConsistentRead: true
+      }));
+      if (existing.Item) return false;
+    }
+    throw error;
+  }
+}
+
+async function getMessage(chatId, messageId) {
+  const result = await getDocumentClient().send(new QueryCommand({
+    TableName: getTableName(),
+    KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+    FilterExpression: "messageId = :messageId",
+    ExpressionAttributeValues: {
+      ":pk": chatKey(chatId).PK,
+      ":prefix": "MESSAGE#",
+      ":messageId": messageId
+    },
+    Limit: 100
+  }));
+  return (result.Items || []).find((item) => item.messageId === messageId) || null;
+}
+
+async function updateMessageStatus(chatId, messageId, nextStatus) {
+  const message = await getMessage(chatId, messageId);
+  if (!message) return false;
+  const rank = { failed: 0, sent: 1, delivered: 2, read: 3, received: 4 };
+  if (!(nextStatus in rank) || rank[nextStatus] <= (rank[message.status] ?? -1)) return false;
+  await getDocumentClient().send(new UpdateCommand({
+    TableName: getTableName(),
+    Key: { PK: message.PK, SK: message.SK },
+    UpdateExpression: "SET #status = :status, statusUpdatedAt = :updatedAt",
+    ConditionExpression: "#status = :previousStatus",
+    ExpressionAttributeNames: { "#status": "status" },
+    ExpressionAttributeValues: {
+      ":status": nextStatus,
+      ":previousStatus": message.status,
+      ":updatedAt": new Date().toISOString()
+    }
+  }));
+  return true;
+}
+
+async function upsertContact(ownerId, phone, contactName) {
+  const normalized = chatKey(phone).PK.slice(5);
+  const key = ownerKey(ownerId, `CONTACT#${normalized}`);
+  const now = new Date().toISOString();
+  await getDocumentClient().send(new UpdateCommand({
+    TableName: getTableName(),
+    Key: key,
+    UpdateExpression: "SET entityType = :type, phone = if_not_exists(phone, :phone), phoneId = :phoneId, #name = if_not_exists(#name, :name), #source = if_not_exists(#source, :source), lastSeenAt = :now, updatedAt = :now, createdAt = if_not_exists(createdAt, :now), email = if_not_exists(email, :empty), notes = if_not_exists(notes, :empty)",
+    ExpressionAttributeNames: { "#name": "name", "#source": "source" },
+    ExpressionAttributeValues: {
+      ":type": "CONTACT",
+      ":phone": `+${normalized}`,
+      ":phoneId": normalized,
+      ":name": String(contactName || `+${normalized}`),
+      ":source": "whatsapp",
+      ":now": now,
+      ":empty": ""
+    }
+  }));
+}
+
+async function getGreetingSettings(ownerId) {
+  const result = await getDocumentClient().send(new GetCommand({
+    TableName: getTableName(),
+    Key: ownerKey(ownerId, "SETTINGS#GREETING"),
+    ConsistentRead: true
+  }));
+  return result.Item || {};
+}
+
+async function claimGreeting(chatId, inboundMessageId, inboundTime) {
+  const key = chatKey(chatId);
+  try {
+    await getDocumentClient().send(new UpdateCommand({
+      TableName: getTableName(),
+      Key: key,
+      UpdateExpression: "SET greetingAttemptedFor = :messageId, greetingStatus = :status, greetingAttemptedAt = :now",
+      ConditionExpression: "attribute_exists(PK) AND attribute_not_exists(greetingAttemptedFor)",
+      ExpressionAttributeValues: {
+        ":messageId": inboundMessageId,
+        ":status": inboundTime,
+        ":now": new Date().toISOString()
+      }
+    }));
+    return true;
+  } catch (error) {
+    if (error.name === "ConditionalCheckFailedException") return false;
+    throw error;
+  }
+}
+
+async function updateGreeting(chatId, inboundMessageId, updates) {
+  const key = chatKey(chatId);
+  const entries = Object.entries({ ...updates, updatedAt: new Date().toISOString() })
+    .filter(([name]) => !["PK", "SK", "entityType"].includes(name));
+  const names = { "#attempted": "greetingAttemptedFor" };
+  const values = { ":messageId": inboundMessageId };
+  const sets = entries.map(([name, value], index) => {
+    names[`#n${index}`] = name;
+    values[`:v${index}`] = value instanceof Date ? value.toISOString() : value;
+    return `#n${index} = :v${index}`;
+  });
+  await getDocumentClient().send(new UpdateCommand({
+    TableName: getTableName(),
+    Key: key,
+    UpdateExpression: `SET ${sets.join(", ")}`,
+    ConditionExpression: "#attempted = :messageId",
+    ExpressionAttributeNames: names,
+    ExpressionAttributeValues: values
+  }));
+}
+
 module.exports = {
   getDocumentClient,
   getTableName,
@@ -301,5 +487,13 @@ module.exports = {
   sendRequestKey,
   claimSendRequest,
   completeSendRequest,
-  markSendRequestFailed
+  markSendRequestFailed,
+  saveIncomingMessage,
+  getMessage,
+  updateMessageStatus,
+  upsertContact,
+  getGreetingSettings,
+  claimGreeting,
+  updateGreeting,
+  deletedChatKey
 };
