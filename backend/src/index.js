@@ -1,7 +1,7 @@
 
 const crypto = require("crypto");
 const { getDb } = require("./firebase");
-const { authenticateOwner } = require("./auth");
+const { authenticateOwner, authenticateCustomer } = require("./auth");
 const {
   getHeader,
   jsonResponse,
@@ -26,7 +26,7 @@ const {
   uploadWhatsAppMedia,
   validateMedia
 } = require("./media");
-const { OWNER_UID } = require("./owner");
+const { OWNER_UID } = require("./owner");\nconst { getWorkspaceForUser } = require("./workspaces");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -612,6 +612,15 @@ async function retrieveMessageMedia(event) {
   return jsonResponse(event, 200, media);
 }
 
+async function getMyWorkspace(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) {
+    return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  }
+  return jsonResponse(event, 200, { workspace });
+}
+
 async function getConnectionStatus(event) {
   await authenticateOwner(event);
   const whatsapp = await checkWhatsAppConnection();
@@ -833,6 +842,17 @@ exports.handler = async (event) => {
         error: error.statusCode
           ? error.message
           : "Media could not be retrieved."
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/me/workspace")) {
+    try {
+      return await getMyWorkspace(event);
+    } catch (error) {
+      console.error("Load customer workspace failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer workspace could not be loaded."
       });
     }
   }
