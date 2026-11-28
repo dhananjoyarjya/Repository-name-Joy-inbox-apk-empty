@@ -31,6 +31,7 @@ const {
   claimSendRequest,
   markSendRequestFailed
 } = require("./sendRequests");
+const { completeSendRequest } = require("./dynamodb");
 const {
   getDeviceDocument,
   isValidFcmToken,
@@ -263,14 +264,10 @@ async function sendMessage(event) {
     lastMessageDirection: "outgoing",
     updatedAt: timestamp
   }, { merge: true });
-  batch.set(claim.ref, {
-    status: "completed",
-    messageId: result.messageId,
-    updatedAt: timestamp
-  }, { merge: true });
 
   const persistenceStartedAt = Date.now();
   await batch.commit();
+  await completeSendRequest(claim.ref, result.messageId);
   logLatency("firestore_send_persistence_ms", persistenceStartedAt);
 
   return jsonResponse(event, 200, {
@@ -678,11 +675,6 @@ async function sendMediaMessage(event) {
     lastMessage: preview,
     lastMessageAt: timestamp,
     lastMessageDirection: "outgoing",
-    updatedAt: timestamp
-  }, { merge: true });
-  batch.set(claim.ref, {
-    status: "completed",
-    messageId: result.messageId,
     updatedAt: timestamp
   }, { merge: true });
 
