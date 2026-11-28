@@ -13,11 +13,11 @@ The deployed table identified in the project notes is `JoyInboxMessages`, with s
 `src/dynamodb.js` supplies AWS SDK v3 document-client operations for chat metadata and message records. It uses the Lambda execution role and the existing table name; it does not embed AWS access keys.
 
 ## Important migration boundary
-The current API handlers and webhook still contain Firestore calls. This adapter is not yet wired into those handlers. Do not remove Firebase packages, Firebase auth, or Firestore rules until the remaining API and frontend paths have been migrated and tested. Do not switch production traffic yet.
+The inbound WhatsApp webhook now writes incoming message records, chat metadata/unread counts, contact updates, greeting settings/state, and delivery-status changes through the DynamoDB adapter. The remaining API handlers still contain Firestore calls, and push notifications still use the legacy FCM adapter. Do not remove Firebase packages, Firebase auth, or Firestore rules until the remaining API and frontend paths have been migrated and tested. Do not switch production traffic yet.
 
 ## Remaining work
-1. Migrate webhook transactions, message status updates, greeting settings, contacts, and deleted-chat tombstones to DynamoDB.
-2. Migrate send-request idempotency and reply-context lookup to DynamoDB.
+1. Complete deleted-chat tombstone administration and migrate remaining chat/message API reads and writes to DynamoDB.
+2. Verify send-request idempotency and reply-context lookup against integration tests.
 3. Migrate all API reads/writes and chat/message state operations.
 4. Replace Firebase ID-token verification with Cognito JWT verification.
 5. Replace frontend Firebase Auth and Firestore listeners with authenticated AWS API calls.
