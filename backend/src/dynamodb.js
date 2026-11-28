@@ -366,18 +366,24 @@ async function saveIncomingMessage(chatId, message, chatUpdates) {
 }
 
 async function getMessage(chatId, messageId) {
-  const result = await getDocumentClient().send(new QueryCommand({
-    TableName: getTableName(),
-    KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
-    FilterExpression: "messageId = :messageId",
-    ExpressionAttributeValues: {
-      ":pk": chatKey(chatId).PK,
-      ":prefix": "MESSAGE#",
-      ":messageId": messageId
-    },
-    Limit: 100
-  }));
-  return (result.Items || []).find((item) => item.messageId === messageId) || null;
+  let ExclusiveStartKey;
+  do {
+    const result = await getDocumentClient().send(new QueryCommand({
+      TableName: getTableName(),
+      KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+      FilterExpression: "messageId = :messageId",
+      ExpressionAttributeValues: {
+        ":pk": chatKey(chatId).PK,
+        ":prefix": "MESSAGE#",
+        ":messageId": messageId
+      },
+      ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
+    }));
+    const match = (result.Items || []).find((item) => item.messageId === messageId);
+    if (match) return match;
+    ExclusiveStartKey = result.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  return null;
 }
 
 async function updateMessageStatus(chatId, messageId, nextStatus) {
