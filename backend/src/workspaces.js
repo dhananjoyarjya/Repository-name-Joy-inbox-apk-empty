@@ -141,5 +141,6 @@ module.exports = {
   workspaceIdForUser,
   workspaceKey,
   membershipKey,
+  getWorkspaceForUser,
   provisionCustomerWorkspace
 };
