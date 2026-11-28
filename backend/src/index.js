@@ -1,6 +1,7 @@
 
 const crypto = require("crypto");
-const { getFirebaseAdmin, getDb } = require("./firebase");
+const { getDb } = require("./firebase");
+const { authenticateOwner } = require("./auth");
 const {
   getHeader,
   jsonResponse,
@@ -95,42 +96,6 @@ function logLatency(name, startedAt, details = {}) {
     durationMs: Math.max(0, Date.now() - startedAt),
     ...details
   }));
-}
-
-async function authenticateOwner(event) {
-  const authorization = getHeader(event, "authorization");
-
-  if (!authorization || !authorization.startsWith("Bearer ")) {
-    const error = new Error("Authentication required.");
-    error.statusCode = 401;
-    throw error;
-  }
-
-  const idToken = authorization.slice(7).trim();
-
-  if (!idToken) {
-    const error = new Error("Firebase ID token is missing.");
-    error.statusCode = 401;
-    throw error;
-  }
-
-  const admin = getFirebaseAdmin();
-  let decoded;
-  try {
-    decoded = await admin.auth().verifyIdToken(idToken);
-  } catch (error) {
-    const authenticationError = new Error("Firebase ID token is invalid or expired.");
-    authenticationError.statusCode = 401;
-    throw authenticationError;
-  }
-
-  if (decoded.uid !== OWNER_UID) {
-    const error = new Error("You are not authorized.");
-    error.statusCode = 403;
-    throw error;
-  }
-
-  return decoded;
 }
 
 async function registerFcmToken(event) {
