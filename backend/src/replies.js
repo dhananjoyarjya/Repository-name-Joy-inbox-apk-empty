@@ -1,6 +1,8 @@
+const { getMessage } = require("./dynamodb");
+
 const MESSAGE_ID_PATTERN = /^[A-Za-z0-9._:-]{1,256}$/;
 
-async function resolveReplyContext(db, chatId, body) {
+async function resolveReplyContext(chatId, body, lookupMessage = getMessage) {
   const hasReplyId = body.replyToMessageId !== undefined;
   const hasLegacyContextId = body.contextMessageId !== undefined;
   if (!hasReplyId && !hasLegacyContextId) return null;
@@ -20,20 +22,14 @@ async function resolveReplyContext(db, chatId, body) {
     throw error;
   }
 
-  const snapshot = await db
-    .collection("chats")
-    .doc(chatId)
-    .collection("messages")
-    .doc(requestedId)
-    .get();
-  if (!snapshot.exists) {
+  const message = await lookupMessage(chatId, requestedId);
+  if (!message) {
     const error = new Error("The message being replied to was not found.");
     error.statusCode = 404;
     throw error;
   }
 
-  const message = snapshot.data();
-  const whatsappMessageId = message.messageId || snapshot.id;
+  const whatsappMessageId = message.messageId || requestedId;
   if (
     typeof whatsappMessageId !== "string" ||
     !MESSAGE_ID_PATTERN.test(whatsappMessageId)
@@ -42,7 +38,7 @@ async function resolveReplyContext(db, chatId, body) {
   }
 
   return {
-    messageDocumentId: snapshot.id,
+    messageDocumentId: requestedId,
     contextMessageId: whatsappMessageId,
     text: String(message.text || ""),
     sender: message.direction === "outgoing"
