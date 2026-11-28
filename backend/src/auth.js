@@ -17,7 +17,7 @@ function getVerifier() {
   return verifier;
 }
 
-async function authenticateOwner(event) {
+async function authenticateUser(event) {
   const authorization = getHeader(event, "authorization");
   if (!authorization || !authorization.startsWith("Bearer ")) {
     const error = new Error("Authentication required.");
@@ -41,17 +41,47 @@ async function authenticateOwner(event) {
   }
 
   const ownerSub = process.env.COGNITO_OWNER_SUB;
-  if (!ownerSub) {
-    const error = new Error("COGNITO_OWNER_SUB is not configured.");
-    error.statusCode = 503;
-    throw error;
-  }
-  if (claims.sub !== ownerSub) {
-    const error = new Error("You are not authorized.");
+  const groups = Array.isArray(claims["cognito:groups"]) ? claims["cognito:groups"] : [];
+  const isOwner = Boolean(ownerSub && claims.sub === ownerSub) || groups.includes("JoyInboxOwners");
+  const isCustomer = groups.includes("JoyInboxCustomers");
+
+  if (isOwner && isCustomer) {
+    const error = new Error("Account has conflicting Joy Inbox roles.");
     error.statusCode = 403;
     throw error;
   }
-  return { uid: claims.sub, sub: claims.sub, claims };
+  if (!isOwner && !isCustomer) {
+    const error = new Error("Account does not have a Joy Inbox role.");
+    error.statusCode = 403;
+    throw error;
+  }
+
+  return {
+    uid: claims.sub,
+    sub: claims.sub,
+    role: isOwner ? "owner" : "customer",
+    claims
+  };
 }
 
-module.exports = { authenticateOwner };
+async function authenticateOwner(event) {
+  const user = await authenticateUser(event);
+  if (user.role !== "owner") {
+    const error = new Error("Owner access is required.");
+    error.statusCode = 403;
+    throw error;
+  }
+  return user;
+}
+
+async function authenticateCustomer(event) {
+  const user = await authenticateUser(event);
+  if (user.role !== "customer") {
+    const error = new Error("Customer access is required.");
+    error.statusCode = 403;
+    throw error;
+  }
+  return user;
+}
+
+module.exports = { authenticateUser, authenticateOwner, authenticateCustomer };
