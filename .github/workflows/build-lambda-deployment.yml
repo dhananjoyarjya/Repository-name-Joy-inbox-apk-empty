@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - main
+      - aws-only-migration
     paths:
       - "backend/**"
       - ".github/workflows/build-lambda-deployment.yml"
