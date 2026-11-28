@@ -1,3 +1,4 @@
 module.exports = {
-  OWNER_UID: "Vy49nGnw74gR5SFHmjN0DOQ2QFE3"
+  // Cognito user sub is supplied at deploy time; never reuse a Firebase UID.
+  OWNER_UID: process.env.COGNITO_OWNER_SUB || "owner"
 };
