@@ -566,6 +566,24 @@ async function finishChatDeletion(chatId, deletedAt, ownerId) {
   }));
 }
 
+
+async function saveGreetingSettings(ownerId, settings) {
+  const key = ownerKey(ownerId, "SETTINGS#GREETING");
+  const item = {
+    ...key,
+    entityType: "SETTING",
+    enabled: Boolean(settings.enabled),
+    text: String(settings.text || ""),
+    trigger: "first_inbound",
+    updatedAt: new Date().toISOString()
+  };
+  await getDocumentClient().send(new PutCommand({
+    TableName: getTableName(),
+    Item: item
+  }));
+  return item;
+}
+
 module.exports = {
   getDocumentClient,
   getTableName,
@@ -587,6 +605,7 @@ module.exports = {
   updateMessageStatus,
   upsertContact,
   getGreetingSettings,
+  saveGreetingSettings,
   claimGreeting,
   updateGreeting,
   deletedChatKey,
