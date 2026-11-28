@@ -208,11 +208,10 @@ async function sendMessage(event) {
     });
   }
   const clientMessageId = getClientMessageId(body.clientMessageId);
-  const db = getDb();
   const replyLookupStartedAt = Date.now();
-  const replyContext = await resolveReplyContext(db, chatId, body);
+  const replyContext = await resolveReplyContext(chatId, body);
   if (body.replyToMessageId || body.contextMessageId) {
-    logLatency("firestore_reply_lookup_ms", replyLookupStartedAt);
+    logLatency("dynamodb_reply_lookup_ms", replyLookupStartedAt);
   }
 
   const payloadHash = hashSendPayload({
@@ -222,8 +221,8 @@ async function sendMessage(event) {
     contextMessageId: replyContext?.contextMessageId || null
   });
   const claimStartedAt = Date.now();
-  const claim = await claimSendRequest(db, chatId, clientMessageId, payloadHash);
-  logLatency("firestore_send_claim_ms", claimStartedAt);
+  const claim = await claimSendRequest(null, chatId, clientMessageId, payloadHash);
+  logLatency("dynamodb_send_claim_ms", claimStartedAt);
 
   if (claim.state === "completed") {
     return jsonResponse(event, 200, {
@@ -273,7 +272,7 @@ async function sendMessage(event) {
     lastMessageDirection: "outgoing"
   });
   await completeSendRequest(claim.ref, result.messageId);
-  logLatency("firestore_send_persistence_ms", persistenceStartedAt);
+  logLatency("dynamodb_send_persistence_ms", persistenceStartedAt);
 
   return jsonResponse(event, 200, {
     success: true,
@@ -480,7 +479,7 @@ async function sendMediaMessage(event) {
   const replyLookupStartedAt = Date.now();
   const replyContext = await resolveReplyContext(db, chatId, body);
   if (body.replyToMessageId || body.contextMessageId) {
-    logLatency("firestore_reply_lookup_ms", replyLookupStartedAt, { media: true });
+    logLatency("dynamodb_reply_lookup_ms", replyLookupStartedAt, { media: true });
   }
   const clientMessageId = getClientMessageId(body.clientMessageId);
 
@@ -539,8 +538,8 @@ async function sendMediaMessage(event) {
     contentHash: crypto.createHash("sha256").update(buffer).digest("hex")
   });
   const claimStartedAt = Date.now();
-  const claim = await claimSendRequest(db, chatId, clientMessageId, payloadHash);
-  logLatency("firestore_send_claim_ms", claimStartedAt, { media: true });
+  const claim = await claimSendRequest(null, chatId, clientMessageId, payloadHash);
+  logLatency("dynamodb_send_claim_ms", claimStartedAt, { media: true });
 
   if (claim.state === "completed") {
     return jsonResponse(event, 200, {
