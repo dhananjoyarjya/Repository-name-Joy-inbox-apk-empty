@@ -475,9 +475,8 @@ async function sendMediaMessage(event) {
     return jsonResponse(event, 400, { error: "Valid matching to and chatId values are required." });
   }
 
-  const db = getDb();
   const replyLookupStartedAt = Date.now();
-  const replyContext = await resolveReplyContext(db, chatId, body);
+  const replyContext = await resolveReplyContext(chatId, body);
   if (body.replyToMessageId || body.contextMessageId) {
     logLatency("dynamodb_reply_lookup_ms", replyLookupStartedAt, { media: true });
   }
