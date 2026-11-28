@@ -650,17 +650,12 @@ async function retrieveMessageMedia(event) {
     return jsonResponse(event, 400, { error: "Valid chatId and messageId are required." });
   }
 
-  const messageRef = getDb()
-    .collection("chats")
-    .doc(chatId)
-    .collection("messages")
-    .doc(messageId);
-  const snapshot = await messageRef.get();
-  if (!snapshot.exists || !snapshot.data().mediaStoragePath) {
+  const message = await getDynamoMessage(chatId, messageId);
+  if (!message || !message.mediaStoragePath) {
     return jsonResponse(event, 404, { error: "Media is not available for this message." });
   }
 
-  const media = await getSignedMediaUrl(snapshot.data().mediaStoragePath);
+  const media = await getSignedMediaUrl(message.mediaStoragePath);
   if (!media) {
     return jsonResponse(event, 404, { error: "Stored media could not be found." });
   }
@@ -696,13 +691,7 @@ async function getConnectionStatus(event) {
 
 async function getGreetingSettings(event) {
   const owner = await authenticateOwner(event);
-  const snapshot = await getDb()
-    .collection("users")
-    .doc(owner.uid)
-    .collection("settings")
-    .doc("greeting")
-    .get();
-  const data = snapshot.exists ? snapshot.data() : {};
+  const data = await getDynamoGreetingSettings(owner.uid);
   return jsonResponse(event, 200, {
     enabled: Boolean(data.enabled),
     text: String(data.text || ""),
@@ -732,17 +721,7 @@ async function saveGreetingSettings(event) {
     });
   }
 
-  await getDb()
-    .collection("users")
-    .doc(owner.uid)
-    .collection("settings")
-    .doc("greeting")
-    .set({
-      enabled: body.enabled,
-      text,
-      trigger: "first_inbound",
-      updatedAt: new Date()
-    }, { merge: true });
+  await saveDynamoGreetingSettings(owner.uid, { enabled: body.enabled, text });
 
   return jsonResponse(event, 200, {
     success: true,
