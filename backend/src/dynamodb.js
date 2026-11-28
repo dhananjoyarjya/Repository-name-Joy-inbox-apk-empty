@@ -478,6 +478,94 @@ async function updateGreeting(chatId, inboundMessageId, updates) {
   }));
 }
 
+
+async function updateMessage(chatId, messageId, updates) {
+  const message = await getMessage(chatId, messageId);
+  if (!message) return null;
+  const entries = Object.entries({ ...updates, updatedAt: new Date().toISOString() })
+    .filter(([name]) => !["PK", "SK", "entityType", "messageId", "chatId"].includes(name));
+  const names = {};
+  const values = {};
+  const sets = entries.map(([name, value], index) => {
+    names[`#n${index}`] = name;
+    values[`:v${index}`] = value instanceof Date ? value.toISOString() : value;
+    return `#n${index} = :v${index}`;
+  });
+  await getDocumentClient().send(new UpdateCommand({
+    TableName: getTableName(),
+    Key: { PK: message.PK, SK: message.SK },
+    UpdateExpression: `SET ${sets.join(", ")}`,
+    ExpressionAttributeNames: names,
+    ExpressionAttributeValues: values
+  }));
+  return { ...message, ...updates };
+}
+
+async function deleteMessages(chatId, messageIds) {
+  if (!Array.isArray(messageIds) || messageIds.length < 1 || messageIds.length > 50) {
+    throw new Error("Provide 1 to 50 message IDs.");
+  }
+  const messages = await Promise.all(messageIds.map((id) => getMessage(chatId, id)));
+  if (messages.some((message) => !message)) {
+    const error = new Error("One or more selected messages were not found in this conversation.");
+    error.statusCode = 404;
+    throw error;
+  }
+  const mediaPaths = messages.map((message) => message.mediaStoragePath).filter((path) => typeof path === "string");
+  for (let i = 0; i < messages.length; i += 25) {
+    const chunk = messages.slice(i, i + 25);
+    await transactWrite(chunk.map((message) => ({
+      Delete: {
+        TableName: getTableName(),
+        Key: { PK: message.PK, SK: message.SK },
+        ConditionExpression: "attribute_exists(PK)"
+      }
+    })));
+  }
+  return mediaPaths;
+}
+
+async function markChatDeleted(chatId, ownerId) {
+  const now = new Date().toISOString();
+  const key = deletedChatKey(chatId);
+  await getDocumentClient().send(new PutCommand({
+    TableName: getTableName(),
+    Item: { ...key, entityType: "DELETED_CHAT", deletedAt: now, deletedBy: ownerId, deleting: true }
+  }));
+  return now;
+}
+
+async function finishChatDeletion(chatId, deletedAt, ownerId) {
+  const chat = chatKey(chatId);
+  let ExclusiveStartKey;
+  do {
+    const result = await getDocumentClient().send(new QueryCommand({
+      TableName: getTableName(),
+      KeyConditionExpression: "PK = :pk",
+      ExpressionAttributeValues: { ":pk": chat.PK },
+      ...(ExclusiveStartKey ? { ExclusiveStartKey } : {})
+    }));
+    const items = result.Items || [];
+    for (let i = 0; i < items.length; i += 25) {
+      const chunk = items.slice(i, i + 25);
+      await transactWrite(chunk.map((item) => ({
+        Delete: { TableName: getTableName(), Key: { PK: item.PK, SK: item.SK } }
+      })));
+    }
+    ExclusiveStartKey = result.LastEvaluatedKey;
+  } while (ExclusiveStartKey);
+  await getDocumentClient().send(new PutCommand({
+    TableName: getTableName(),
+    Item: {
+      ...deletedChatKey(chatId),
+      entityType: "DELETED_CHAT",
+      deletedAt,
+      deletedBy: ownerId,
+      deleting: false
+    }
+  }));
+}
+
 module.exports = {
   getDocumentClient,
   getTableName,
@@ -501,5 +589,9 @@ module.exports = {
   getGreetingSettings,
   claimGreeting,
   updateGreeting,
-  deletedChatKey
+  deletedChatKey,
+  updateMessage,
+  deleteMessages,
+  markChatDeleted,
+  finishChatDeletion
 };
