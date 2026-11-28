@@ -680,6 +680,7 @@ async function sendMediaMessage(event) {
 
   const persistenceStartedAt = Date.now();
   await batch.commit();
+  await completeSendRequest(claim.ref, result.messageId);
   logLatency("firestore_send_persistence_ms", persistenceStartedAt, { media: true });
 
   return jsonResponse(event, 200, {
