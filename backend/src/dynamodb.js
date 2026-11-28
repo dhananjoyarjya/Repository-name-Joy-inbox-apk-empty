@@ -165,6 +165,127 @@ async function transactWrite(items) {
   }));
 }
 
+
+function sendRequestKey(chatId, clientMessageId) {
+  const chat = chatKey(chatId);
+  if (typeof clientMessageId !== "string" ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientMessageId)) {
+    throw new Error("A valid client message ID is required.");
+  }
+  return { PK: chat.PK, SK: `SEND#${clientMessageId}` };
+}
+
+async function claimSendRequest(chatId, clientMessageId, payloadHash) {
+  const key = sendRequestKey(chatId, clientMessageId);
+  if (typeof payloadHash !== "string" || !/^[a-f0-9]{64}$/.test(payloadHash)) {
+    throw new Error("A valid send payload hash is required.");
+  }
+  const now = new Date().toISOString();
+  const item = {
+    ...key,
+    entityType: "SEND_REQUEST",
+    payloadHash,
+    status: "processing",
+    attempts: 1,
+    createdAt: now,
+    updatedAt: now
+  };
+  try {
+    await getDocumentClient().send(new PutCommand({
+      TableName: getTableName(),
+      Item: item,
+      ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
+    }));
+    return { state: "claimed", ref: { chatId, clientMessageId } };
+  } catch (error) {
+    if (error.name !== "ConditionalCheckFailedException") throw error;
+  }
+
+  const existing = await getDocumentClient().send(new GetCommand({
+    TableName: getTableName(),
+    Key: key,
+    ConsistentRead: true
+  }));
+  const request = existing.Item;
+  if (!request) {
+    const error = new Error("Send request state could not be read; retry the request.");
+    error.retryable = true;
+    throw error;
+  }
+  if (request.payloadHash !== payloadHash) {
+    const error = new Error("This send ID was already used for a different message.");
+    error.statusCode = 409;
+    error.retryable = false;
+    throw error;
+  }
+  if (request.status === "completed") {
+    return { state: "completed", messageId: request.messageId, ref: { chatId, clientMessageId } };
+  }
+  if (request.status !== "failed") {
+    return { state: "pending", ref: { chatId, clientMessageId } };
+  }
+  try {
+    await getDocumentClient().send(new UpdateCommand({
+      TableName: getTableName(),
+      Key: key,
+      UpdateExpression: "SET #status = :processing, attempts = if_not_exists(attempts, :zero) + :one, updatedAt = :now",
+      ConditionExpression: "#status = :failed AND payloadHash = :hash",
+      ExpressionAttributeNames: { "#status": "status" },
+      ExpressionAttributeValues: {
+        ":processing": "processing",
+        ":failed": "failed",
+        ":hash": payloadHash,
+        ":zero": 0,
+        ":one": 1,
+        ":now": now
+      }
+    }));
+    return { state: "claimed", ref: { chatId, clientMessageId } };
+  } catch (error) {
+    if (error.name !== "ConditionalCheckFailedException") throw error;
+    return { state: "pending", ref: { chatId, clientMessageId } };
+  }
+}
+
+async function completeSendRequest(ref, messageId) {
+  if (!ref || typeof ref.chatId !== "string" || typeof ref.clientMessageId !== "string") {
+    throw new Error("A valid send request reference is required.");
+  }
+  await getDocumentClient().send(new UpdateCommand({
+    TableName: getTableName(),
+    Key: sendRequestKey(ref.chatId, ref.clientMessageId),
+    UpdateExpression: "SET #status = :completed, messageId = :messageId, updatedAt = :now",
+    ConditionExpression: "#status = :processing",
+    ExpressionAttributeNames: { "#status": "status" },
+    ExpressionAttributeValues: {
+      ":completed": "completed",
+      ":processing": "processing",
+      ":messageId": messageId,
+      ":now": new Date().toISOString()
+    }
+  }));
+}
+
+async function markSendRequestFailed(ref, error) {
+  if (!error?.definitive) return;
+  if (!ref || typeof ref.chatId !== "string" || typeof ref.clientMessageId !== "string") {
+    throw new Error("A valid send request reference is required.");
+  }
+  await getDocumentClient().send(new UpdateCommand({
+    TableName: getTableName(),
+    Key: sendRequestKey(ref.chatId, ref.clientMessageId),
+    UpdateExpression: "SET #status = :failed, #error = :error, updatedAt = :now",
+    ConditionExpression: "#status = :processing",
+    ExpressionAttributeNames: { "#status": "status", "#error": "error" },
+    ExpressionAttributeValues: {
+      ":failed": "failed",
+      ":processing": "processing",
+      ":error": String(error.message || "Message could not be sent.").slice(0, 300),
+      ":now": new Date().toISOString()
+    }
+  }));
+}
+
 module.exports = {
   getDocumentClient,
   getTableName,
@@ -176,5 +297,9 @@ module.exports = {
   putMessage,
   listMessages,
   deleteItem,
-  transactWrite
+  transactWrite,
+  sendRequestKey,
+  claimSendRequest,
+  completeSendRequest,
+  markSendRequestFailed
 };
