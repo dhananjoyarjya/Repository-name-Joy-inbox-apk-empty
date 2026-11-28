@@ -590,20 +590,17 @@ async function sendMediaMessage(event) {
     throw error;
   }
 
-  const chatRef = db.collection("chats").doc(chatId);
-  const messageRef = chatRef.collection("messages").doc(result.messageId);
   const timestamp = new Date();
   const preview = caption || `${type[0].toUpperCase()}${type.slice(1)}`;
-  const batch = db.batch();
-  batch.set(messageRef, {
+  const persistenceStartedAt = Date.now();
+  await putDynamoMessage(chatId, {
     messageId: result.messageId,
     clientMessageId,
-    chatId,
     direction: "outgoing",
     type,
     text: caption,
     timestamp,
-    status: "sending",
+    status: "sent",
     source: body.source === "quick_reply" ? "quick_reply" : "manual",
     sender: "owner",
     ...getReplyMessageFields(replyContext),
@@ -612,19 +609,15 @@ async function sendMediaMessage(event) {
     mediaMimeType: stored.mimeType,
     mediaSize: stored.size,
     mediaFilename: filename
-  });
-  batch.set(chatRef, {
+  }, { createOnly: true });
+  await updateDynamoChat(chatId, {
     customerPhone: chatId,
     lastMessage: preview,
-    lastMessageAt: timestamp,
-    lastMessageDirection: "outgoing",
-    updatedAt: timestamp
-  }, { merge: true });
-
-  const persistenceStartedAt = Date.now();
-  await batch.commit();
+    lastMessageAt: timestamp.toISOString(),
+    lastMessageDirection: "outgoing"
+  });
   await completeSendRequest(claim.ref, result.messageId);
-  logLatency("firestore_send_persistence_ms", persistenceStartedAt, { media: true });
+  logLatency("dynamodb_send_persistence_ms", persistenceStartedAt, { media: true });
 
   return jsonResponse(event, 200, {
     success: true,
