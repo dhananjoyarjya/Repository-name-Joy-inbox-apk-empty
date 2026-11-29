@@ -47,6 +47,7 @@ const {
   getGreetingSettings: getDynamoGreetingSettings,
   saveGreetingSettings: saveDynamoGreetingSettings,
   upsertContact: upsertDynamoContact,
+  deleteContact: deleteDynamoContact,
   listOwnerItems: listDynamoOwnerItems,
   saveQuickReply: saveDynamoQuickReply,
   deleteQuickReply: deleteDynamoQuickReply
@@ -716,10 +717,24 @@ async function saveContact(event) {
   const body = parseBody(event);
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       typeof body.phone !== "string" || !/^\+?\d{6,20}$/.test(body.phone) ||
-      (body.name !== undefined && (typeof body.name !== "string" || body.name.trim().length > 120))) {
-    return jsonResponse(event, 400, { error: "A valid phone number and optional name are required." });
+      typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100 ||
+      (body.email !== undefined && (typeof body.email !== "string" || body.email.length > 254 || (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)))) ||
+      (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 1000)) ||
+      (body.source !== undefined && !["local", "whatsapp"].includes(body.source))) {
+    return jsonResponse(event, 400, { error: "Valid contact name, phone, email, notes and source are required." });
   }
-  await upsertDynamoContact(owner.uid, body.phone, body.name);
+  const contact = await upsertDynamoContact(owner.uid, body.phone, body.name.trim(), {
+    email: body.email || "", notes: body.notes || "", source: body.source || "local"
+  });
+  return jsonResponse(event, 200, { success: true, contact });
+}
+async function removeContact(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  if (!body || typeof body.id !== "string" || !/^[1-9]\d{6,14}$/.test(body.id)) {
+    return jsonResponse(event, 400, { error: "A valid contact ID is required." });
+  }
+  await deleteDynamoContact(owner.uid, body.id);
   return jsonResponse(event, 200, { success: true });
 }
 
@@ -1017,6 +1032,14 @@ exports.handler = async (event) => {
     } catch (error) {
       console.error("Save contact failed:", error);
       return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Contact could not be saved." });
+    }
+  }
+  if (method === "DELETE" && path.endsWith("/contacts")) {
+    try {
+      return await removeContact(event);
+    } catch (error) {
+      console.error("Delete contact failed:", error);
+      return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Contact could not be deleted." });
     }
   }
 
