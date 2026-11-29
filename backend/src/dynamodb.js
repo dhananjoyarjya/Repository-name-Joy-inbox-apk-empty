@@ -294,6 +294,27 @@ function ownerKey(ownerId, suffix) {
   return { PK: `OWNER#${ownerId}`, SK: suffix };
 }
 
+async function listOwnerItems(ownerId, prefix, { limit = 100, nextKey } = {}) {
+  if (typeof prefix !== "string" || !/^[A-Z_#-]{2,40}$/.test(prefix)) {
+    throw new Error("A valid owner item prefix is required.");
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    throw new Error("Owner item page limit must be between 1 and 100.");
+  }
+  const result = await getDocumentClient().send(new QueryCommand({
+    TableName: getTableName(),
+    KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+    ExpressionAttributeValues: {
+      ":pk": ownerKey(ownerId, "").PK,
+      ":prefix": prefix
+    },
+    ScanIndexForward: false,
+    Limit: limit,
+    ...(nextKey ? { ExclusiveStartKey: nextKey } : {})
+  }));
+  return { items: result.Items || [], nextKey: result.LastEvaluatedKey || null };
+}
+
 function deletedChatKey(chatId) {
   const chat = chatKey(chatId);
   return { PK: chat.PK, SK: "DELETED" };
@@ -604,6 +625,7 @@ module.exports = {
   getMessage,
   updateMessageStatus,
   upsertContact,
+  listOwnerItems,
   getGreetingSettings,
   saveGreetingSettings,
   claimGreeting,
