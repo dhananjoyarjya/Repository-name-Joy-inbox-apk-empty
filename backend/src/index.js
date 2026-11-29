@@ -864,7 +864,7 @@ async function getCustomerMessages(event) {
   if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
   const params = event.queryStringParameters || {};
   const chatId = normalizePhoneNumber(params.chatId);
-  if (typeof params.chatId !== "string" || !/^\\+?\\d{6,20}$/.test(params.chatId) || !chatId) {
+  if (typeof params.chatId !== "string" || !/^\+?\d{6,20}$/.test(params.chatId) || !chatId) {
     return jsonResponse(event, 400, { error: "A valid chatId is required." });
   }
   const limit = params.limit === undefined ? 50 : Number(params.limit);
