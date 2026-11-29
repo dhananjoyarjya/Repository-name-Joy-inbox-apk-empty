@@ -64,9 +64,9 @@ export function listenToChats(
   timer = setInterval(() => { void refresh(); }, 10000);
   return () => { active = false; if (timer) clearInterval(timer); };
 }
-export async function loadOlderChats(cursor: string): Promise<Page<Chat>> {
+export async function loadOlderChats(cursor: string): Promise<{ chats: Chat[]; cursor: string | null; hasOlder: boolean }> {
   const result = await request<ChatPage>(`chats?limit=${CHAT_PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}`);
-  return { items: (result.chats || []).map(normalizeChat), nextCursor: result.nextCursor || null };
+  return { chats: (result.chats || []).map(normalizeChat), cursor: result.nextCursor || null, hasOlder: Boolean(result.nextCursor) };
 }
 export function listenToMessages(
   chatId: string,
