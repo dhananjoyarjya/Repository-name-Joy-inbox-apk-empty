@@ -135,8 +135,8 @@ async function saveMessageMedia(chatId, messageId, buffer, mimeType, filename, w
   return { storagePath, mimeType: normalizedType, size: buffer.length };
 }
 
-async function downloadWhatsAppMedia(mediaId, chatId, messageId, filename) {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
+async function downloadWhatsAppMedia(mediaId, chatId, messageId, filename, options = {}) {
+  const accessToken = options.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
 
   if (!accessToken) {
     throw new Error("WhatsApp API credentials are missing.");
@@ -187,7 +187,8 @@ async function downloadWhatsAppMedia(mediaId, chatId, messageId, filename) {
     messageId,
     buffer,
     mimeType,
-    filename
+    filename,
+    options.workspaceId
   );
 
   return {
