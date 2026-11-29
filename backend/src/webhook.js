@@ -15,6 +15,10 @@ const { normalizePhoneNumber, sendWhatsAppText } = require("./whatsapp");
 const { downloadWhatsAppMedia } = require("./media");
 const { OWNER_UID } = require("./owner");
 const { sendIncomingTextNotification } = require("./push");
+const { getWhatsAppNumber } = require("./whatsapp-registry");
+const { getDocumentClient, getTableName } = require("./dynamodb");
+const { createWorkspaceChatStore } = require("./workspace-chat-store");
+const workspaceChatStore = createWorkspaceChatStore({ client: getDocumentClient(), tableName: getTableName() });
 
 function getVerifyToken() {
   return process.env.WHATSAPP_VERIFY_TOKEN || process.env.VERIFY_TOKEN;
@@ -119,6 +123,40 @@ async function saveIncomingMessage(message, contactName) {
   return true;
 }
 
+async function saveIncomingWorkspaceMessage(message, contactName, workspaceId) {
+  const phone = normalizePhoneNumber(message.from);
+  const messageId = message.id;
+  if (!phone || !messageId) return false;
+  const parsedTimestamp = message.timestamp ? new Date(Number(message.timestamp) * 1000) : new Date();
+  const timestamp = Number.isNaN(parsedTimestamp.getTime()) ? new Date() : parsedTimestamp;
+  const contextMessageId = typeof message.context?.id === "string" &&
+    /^[A-Za-z0-9._:-]{1,256}$/.test(message.context.id) ? message.context.id : "";
+  const contextMessage = contextMessageId
+    ? await workspaceChatStore.getMessage(workspaceId, phone, contextMessageId) : null;
+  const mediaMessage = message[message.type] || {};
+  const text = message.type === "text" ? String(message.text?.body || "") :
+    String(mediaMessage.caption || mediaMessage.title ||
+      (message.type === "location" && message.location
+        ? `${message.location.latitude}, ${message.location.longitude}`
+        : `${message.type || "Unsupported"} message`));
+  const item = {
+    messageId, direction: "incoming", type: String(message.type || "unknown"), text,
+    timestamp, status: "received", source: "whatsapp", sender: phone,
+    mediaId: mediaMessage.id || null, mediaMimeType: mediaMessage.mime_type || null,
+    mediaSize: Number(mediaMessage.file_size) || null,
+    mediaFilename: String(mediaMessage.filename || "").slice(0, 180) || null,
+    ...(contextMessageId ? {
+      replyToMessageId: contextMessage?.messageId || contextMessageId,
+      replyToMessageText: String(contextMessage?.text || ""),
+      replyToMessageSender: contextMessage?.direction === "outgoing" ? "You" : String(contextMessage?.sender || contactName || phone),
+      replyToMessageType: String(contextMessage?.type || "unknown")
+    } : {})
+  };
+  return workspaceChatStore.saveIncomingMessage(workspaceId, phone, item, {
+    customerPhone: phone, customerName: contactName || phone, lastMessage: text
+  });
+}
+
 async function maybeSendGreeting(phone, inboundMessage) {
   const settings = await getGreetingSettings(OWNER_UID);
   const greetingText = String(settings.text || "").trim();
@@ -181,18 +219,29 @@ async function processWebhookPayload(payload) {
     for (const change of entry.changes || []) {
       const value = change.value || {};
       const contacts = value.contacts || [];
+      const phoneNumberId = value.metadata?.phone_number_id;
+      let tenantNumber = null;
+      if (phoneNumberId) {
+        tenantNumber = await getWhatsAppNumber(phoneNumberId);
+        if (!tenantNumber) {
+          throw new Error("Webhook phone number is not registered to an active Joy Inbox workspace.");
+        }
+      }
       for (const message of value.messages || []) {
         const contact = contacts.find((item) => item.wa_id === message.from);
         const contactName = contact?.profile?.name || message.from;
+        if (tenantNumber) {
+          // Tenant events never enter the legacy owner-wide chat partition.
+          // Per-tenant media retrieval, greetings and push await credential wiring.
+          await saveIncomingWorkspaceMessage(message, contactName, tenantNumber.workspaceId);
+          continue;
+        }
         const created = await saveIncomingMessage(message, contactName);
         if (!created) continue;
         if (message.type === "text") {
           try {
             await sendIncomingTextNotification(
-              normalizePhoneNumber(message.from),
-              contactName,
-              message.text?.body,
-              message.id
+              normalizePhoneNumber(message.from), contactName, message.text?.body, message.id
             );
           } catch (error) {
             console.error("Incoming message notification failed:", error);
@@ -200,7 +249,14 @@ async function processWebhookPayload(payload) {
         }
         await maybeSendGreeting(normalizePhoneNumber(message.from), message);
       }
-      for (const status of value.statuses || []) await updateMessageStatus(status);
+      for (const status of value.statuses || []) {
+        const recipient = normalizePhoneNumber(status.recipient_id);
+        if (tenantNumber && recipient && status.id) {
+          await workspaceChatStore.updateMessageStatus(tenantNumber.workspaceId, recipient, status.id, status.status);
+        } else {
+          await updateMessageStatus(status);
+        }
+      }
     }
   }
 }
