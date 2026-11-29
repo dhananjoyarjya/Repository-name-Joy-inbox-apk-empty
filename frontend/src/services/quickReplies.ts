@@ -1,126 +1,67 @@
-
-import {
-  collection,
-  addDoc,
-  updateDoc,
-  deleteDoc,
-  doc,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  type Unsubscribe,
-} from "firebase/firestore";
-
-import { auth, db } from "../firebase/config";
+import { getAccessToken } from "./auth";
 import type { QuickReply } from "../types";
 
-function getQuickReplyCollection(userId: string) {
-  const currentUser = auth.currentUser;
-
-  if (!currentUser) {
-    throw new Error("Please sign in first.");
-  }
-
-  if (currentUser.uid !== userId) {
-    throw new Error("You are not authorized to access these replies.");
-  }
-
-  return collection(db, "users", userId, "quickReplies");
+const API_URL = import.meta.env.VITE_API_BASE_URL;
+const listeners = new Map<string, Set<(items: QuickReply[]) => void>>();
+function endpoint() {
+  if (!API_URL) throw new Error("AWS API URL is not configured.");
+  return `${API_URL.replace(/\/$/, "")}/quick-replies`;
 }
-
-function getQuickReplyDocument(userId: string, replyId: string) {
-  if (!replyId.trim()) {
-    throw new Error("Quick Reply ID is required.");
-  }
-
-  return doc(getQuickReplyCollection(userId), replyId);
+async function request(path: string, init: RequestInit = {}) {
+  const response = await fetch(path, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${getAccessToken()}`,
+      ...(init.body ? { "Content-Type": "application/json" } : {}),
+      ...init.headers,
+    },
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Quick Replies request failed.");
+  return result as { items?: QuickReply[]; item?: QuickReply; id?: string };
 }
-
-function validateQuickReply(data: {
-  title: string;
-  shortcut: string;
-  message: string;
-}) {
+async function load(userId: string) {
+  const result = await request(endpoint());
+  const items = (result.items || []) as QuickReply[];
+  listeners.get(userId)?.forEach((callback) => callback(items));
+  return items;
+}
+function validate(data: { title: string; shortcut: string; message: string }) {
   const title = data.title.trim();
   const shortcut = data.shortcut.trim().replace(/^\/+/, "").toLowerCase();
   const message = data.message.trim();
-
-  if (!title || !message) {
-    throw new Error("Title and message are required.");
-  }
-
+  if (!title || !message) throw new Error("Title and message are required.");
   if (title.length > 60 || shortcut.length > 30 || message.length > 4096) {
     throw new Error("Quick Reply is longer than the allowed limit.");
   }
-
   return { title, shortcut, message };
 }
-
 export function listenToQuickReplies(
   userId: string,
   callback: (replies: QuickReply[]) => void,
   onError?: (error: Error) => void
-): Unsubscribe {
-  const repliesQuery = query(
-    getQuickReplyCollection(userId),
-    orderBy("createdAt", "desc")
-  );
-
-  return onSnapshot(
-    repliesQuery,
-    (snapshot) => {
-      const replies = snapshot.docs.map((item) => ({
-        id: item.id,
-        ...item.data(),
-      })) as QuickReply[];
-
-      callback(replies);
-    },
-    (error) => onError?.(error)
-  );
-}
-
-export async function addQuickReply(
-  userId: string,
-  data: {
-    title: string;
-    shortcut: string;
-    message: string;
-  }
 ) {
-  const validData = validateQuickReply(data);
-
-  return addDoc(getQuickReplyCollection(userId), {
-    ...validData,
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  const group = listeners.get(userId) || new Set<(items: QuickReply[]) => void>();
+  group.add(callback);
+  listeners.set(userId, group);
+  void load(userId).catch((error: unknown) => onError?.(error instanceof Error ? error : new Error("Quick Replies could not load.")));
+  return () => {
+    group.delete(callback);
+    if (!group.size) listeners.delete(userId);
+  };
 }
-
-export async function updateQuickReply(
-  userId: string,
-  replyId: string,
-  data: {
-    title: string;
-    shortcut: string;
-    message: string;
-  }
-) {
-  const validData = validateQuickReply(data);
-
-  return updateDoc(
-    getQuickReplyDocument(userId, replyId),
-    {
-      ...validData,
-      updatedAt: serverTimestamp(),
-    }
-  );
+export async function addQuickReply(userId: string, data: { title: string; shortcut: string; message: string }) {
+  const result = await request(endpoint(), { method: "POST", body: JSON.stringify(validate(data)) });
+  await load(userId);
+  return { id: result.id };
 }
-
-export async function deleteQuickReply(
-  userId: string,
-  replyId: string
-) {
-  return deleteDoc(getQuickReplyDocument(userId, replyId));
+export async function updateQuickReply(userId: string, replyId: string, data: { title: string; shortcut: string; message: string }) {
+  if (!replyId.trim()) throw new Error("Quick Reply ID is required.");
+  await request(endpoint(), { method: "POST", body: JSON.stringify({ ...validate(data), id: replyId }) });
+  await load(userId);
+}
+export async function deleteQuickReply(userId: string, replyId: string) {
+  if (!replyId.trim()) throw new Error("Quick Reply ID is required.");
+  await request(endpoint(), { method: "DELETE", body: JSON.stringify({ id: replyId }) });
+  await load(userId);
 }
