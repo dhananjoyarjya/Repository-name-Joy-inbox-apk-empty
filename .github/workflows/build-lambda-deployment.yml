@@ -35,11 +35,22 @@ jobs:
         working-directory: backend
         run: npm test
 
-      - name: Build Lambda ZIP from current source
+      - name: Verify Lambda entry point loads
         working-directory: backend
         run: |
+          node -e "const entry = require('./index.js'); if (typeof entry.handler !== 'function') throw new Error('Root index.js must export handler(event, context)'); console.log('Lambda entry point OK')"
+
+      - name: Build and validate Lambda ZIP from current source
+        working-directory: backend
+        run: |
+          rm -f ../joy-inbox-lambda-latest.zip
           zip -qr ../joy-inbox-lambda-latest.zip index.js src node_modules
-          unzip -l ../joy-inbox-lambda-latest.zip | head -80
+          unzip -Z1 ../joy-inbox-lambda-latest.zip > /tmp/lambda-zip-files.txt
+          grep -qx 'index.js' /tmp/lambda-zip-files.txt
+          grep -qx 'src/index.js' /tmp/lambda-zip-files.txt
+          grep -qx 'src/cognito-trigger.js' /tmp/lambda-zip-files.txt
+          echo "Verified root Lambda entry point and required backend modules:"
+          head -80 /tmp/lambda-zip-files.txt
 
       - name: Upload versioned deployment package
         uses: actions/upload-artifact@v4
