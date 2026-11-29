@@ -316,6 +316,16 @@ async function upsertChatIndex(ownerId, chatId, chat = {}) {
   return item;
 }
 
+async function getChatIndex(ownerId, chatId) {
+  const normalized = chatKey(chatId).PK.slice(5);
+  const result = await getDocumentClient().send(new GetCommand({
+    TableName: getTableName(),
+    Key: ownerKey(ownerId, `CHAT#${normalized}`),
+    ConsistentRead: true
+  }));
+  return result.Item || null;
+}
+
 async function deleteChatIndex(ownerId, chatId) {
   const normalized = chatKey(chatId).PK.slice(5);
   await deleteItem(ownerKey(ownerId, `CHAT#${normalized}`));
@@ -694,6 +704,7 @@ module.exports = {
   deleteContact,
   listOwnerItems,
   upsertChatIndex,
+  getChatIndex,
   deleteChatIndex,
   saveQuickReply,
   deleteQuickReply,
