@@ -465,3 +465,30 @@ export async function saveGreetingSettings(settings: { enabled: boolean; text: s
     trigger: "first_inbound" as const,
   };
 }
+
+export type CustomerSubscription = {
+  workspaceId: string;
+  planId: string | null;
+  status: "trialing" | "expired" | "active" | "past_due" | "canceled" | "inactive";
+  trialStartedAt: string | null;
+  trialEndsAt: string | null;
+  remainingSeconds: number;
+  currentPeriodEndsAt: string | null;
+  entitled: boolean;
+};
+
+export async function getCustomerSubscription(): Promise<CustomerSubscription> {
+  if (!API_URL) throw new Error("AWS API URL is not configured.");
+  const idToken = getAccessToken();
+  if (!idToken) throw new Error("Please sign in again.");
+  const response = await fetch(`${API_URL.replace(/\\/$/, "")}/customer/subscription`, {
+    headers: { Authorization: `Bearer ${idToken}` },
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "Subscription status could not be loaded.");
+  if (typeof result.workspaceId !== "string" || typeof result.status !== "string" ||
+      typeof result.entitled !== "boolean" || typeof result.remainingSeconds !== "number") {
+    throw new Error("The server returned an invalid subscription response.");
+  }
+  return result as CustomerSubscription;
+}
