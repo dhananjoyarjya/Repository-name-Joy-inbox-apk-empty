@@ -32,6 +32,18 @@ function normalizeUserSub(sub) {
   return sub;
 }
 
+function createTrialSubscription(now = new Date()) {
+  const startedAt = now.toISOString();
+  const endsAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  return {
+    status: "trialing",
+    planId: "trial",
+    trialStartedAt: startedAt,
+    trialEndsAt: endsAt,
+    currentPeriodEndsAt: endsAt
+  };
+}
+
 function workspaceIdForUser(sub) {
   const normalized = normalizeUserSub(sub);
   return crypto.createHash("sha256").update(`joy-inbox-customer:${normalized}`).digest("hex").slice(0, 32);
@@ -91,6 +103,7 @@ async function provisionCustomerWorkspace(event) {
     ownerSub: sub,
     ownerEmail: email,
     status: "active",
+    subscription: createTrialSubscription(new Date(now)),
     createdAt: now,
     updatedAt: now
   };
@@ -139,6 +152,7 @@ async function provisionCustomerWorkspace(event) {
 module.exports = {
   normalizeUserSub,
   workspaceIdForUser,
+  createTrialSubscription,
   workspaceKey,
   membershipKey,
   getWorkspaceForUser,
