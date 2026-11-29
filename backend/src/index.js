@@ -454,7 +454,7 @@ async function sendMediaMessage(event) {
   const to = normalizePhoneNumber(body.to);
   const chatId = normalizePhoneNumber(body.chatId);
   if (
-    typeof body.to !== "string" ||
+      typeof body.to !== "string" || !/^\+?[0-9]{6,20}$/.test(body.to) ||
     typeof body.chatId !== "string" ||
     !/^\+?\d{6,20}$/.test(body.to) ||
     !/^\+?\d{6,20}$/.test(body.chatId) ||
@@ -897,8 +897,8 @@ async function sendCustomerMessage(event) {
   catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).some(key => !["phoneNumberId", "to", "chatId", "text", "clientMessageId"].includes(key)) ||
-      typeof body.phoneNumberId !== "string" || !/^\\d{5,32}$/.test(body.phoneNumberId) ||
-      typeof body.to !== "string" || !/^\\+?\\d{6,20}$/.test(body.to) ||
+      typeof body.phoneNumberId !== "string" || !/^[0-9]{5,32}$/.test(body.phoneNumberId) ||
+      typeof body.to !== "string" || !/^\+?[0-9]{6,20}$/.test(body.to) ||
       (body.chatId !== undefined && body.chatId !== body.to) ||
       typeof body.text !== "string" || !body.text.trim() || body.text.trim().length > 4096 ||
       typeof body.clientMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.clientMessageId)) {
