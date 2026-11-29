@@ -2,10 +2,11 @@ import type { Timestamp } from "firebase/firestore";
 
 export interface Chat {
   id: string;
+  chatId?: string;
   customerPhone: string;
   customerName: string;
   lastMessage: string;
-  lastMessageAt: Timestamp | null;
+  lastMessageAt: Timestamp | Date | null;
   unreadCount: number;
   pinned: boolean;
   archived: boolean;
