@@ -44,9 +44,28 @@ export async function sendWhatsAppMessage(
   }
 
   const idToken = getAccessToken();
+  if (!idToken) throw new Error("Please sign in again to send messages.");
+
+  const workspaceResponse = await fetch(
+    `${API_URL.replace(/\/$/, "")}/me/workspace`,
+    { headers: { Authorization: `Bearer ${idToken}` } }
+  );
+  const workspaceResult = await workspaceResponse.json().catch(() => ({})) as {
+    error?: string;
+    whatsappNumbers?: Array<{ phoneNumberId: string; status: string }>;
+  };
+  if (!workspaceResponse.ok) {
+    throw new Error(workspaceResult.error || "Your Joy Inbox workspace could not be loaded.");
+  }
+  const activeNumber = (workspaceResult.whatsappNumbers || []).find(
+    (number) => number.status === "active" && /^\\d{5,32}$/.test(number.phoneNumberId)
+  );
+  if (!activeNumber) {
+    throw new Error("Connect a WhatsApp Business number to this workspace before sending messages.");
+  }
 
   const response = await fetch(
-    `${API_URL.replace(/\/$/, "")}/send`,
+    `${API_URL.replace(/\/$/, "")}/customer/send`,
     {
       method: "POST",
       headers: {
@@ -54,15 +73,11 @@ export async function sendWhatsAppMessage(
         Authorization: `Bearer ${idToken}`,
       },
       body: JSON.stringify({
+        phoneNumberId: activeNumber.phoneNumberId,
         to,
         text,
         chatId,
-        clientMessageId,
-        source,
-        ...(replyContext ? {
-          ...replyContext,
-          contextMessageId: replyContext.replyToMessageId,
-        } : {}),
+        clientMessageId
       }),
     }
   );
