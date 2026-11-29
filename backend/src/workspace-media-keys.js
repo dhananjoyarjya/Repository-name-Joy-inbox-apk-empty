@@ -5,24 +5,25 @@ function normalizeWorkspaceId(workspaceId) {
   return workspaceId;
 }
 
-function normalizeMediaId(value, label) {
+function normalizeChatId(chatId) {
+  if (typeof chatId !== "string" || !/^\+?\d{6,20}$/.test(chatId)) {
+    throw new Error("A valid chat phone number is required for media storage.");
+  }
+  return chatId.replace(/^\+/, "");
+}
+
+function normalizeMessageId(value) {
   if (typeof value !== "string" || !/^[A-Za-z0-9_-]{1,180}$/.test(value)) {
-    throw new Error(`A valid ${label} is required for media storage.`);
+    throw new Error("A valid message ID is required for media storage.");
   }
   return value;
 }
 
 function workspaceMessageMediaKey(workspaceId, chatId, messageId) {
   const workspace = normalizeWorkspaceId(workspaceId);
-  const chat = normalizeMediaId(chatId, "chat ID").replace(/^\+/, "");
-  const message = normalizeMediaId(messageId, "message ID");
-  if (!/^\d{6,20}$/.test(chat)) {
-    throw new Error("A valid chat phone number is required for media storage.");
-  }
-  return `workspaces/${workspace}/messages/${chat}/${message}`;
+  const chat = normalizeChatId(chatId);
+  const message = normalizeMessageId(messageId);
+  return \`workspaces/\${workspace}/messages/\${chat}/\${message}\`;
 }
 
-module.exports = {
-  normalizeWorkspaceId,
-  workspaceMessageMediaKey
-};
+module.exports = { normalizeWorkspaceId, workspaceMessageMediaKey };
