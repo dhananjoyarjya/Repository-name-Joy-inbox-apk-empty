@@ -41,9 +41,9 @@ async function readSendResponse(response, startedAt, type, fallbackMessage) {
   return result;
 }
 
-async function sendWhatsAppText(to, text, contextMessageId) {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneNumberId = process.env.PHONE_NUMBER_ID;
+async function sendWhatsAppText(to, text, contextMessageId, credentials = {}) {
+  const accessToken = credentials.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = credentials.phoneNumberId || process.env.PHONE_NUMBER_ID;
 
   if (!accessToken || !phoneNumberId) {
     throw definitiveError("WhatsApp API credentials are missing.");
@@ -108,9 +108,9 @@ async function sendWhatsAppText(to, text, contextMessageId) {
   };
 }
 
-async function sendWhatsAppMedia(to, type, mediaId, caption, filename, contextMessageId) {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneNumberId = process.env.PHONE_NUMBER_ID;
+async function sendWhatsAppMedia(to, type, mediaId, caption, filename, contextMessageId, credentials = {}) {
+  const accessToken = credentials.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = credentials.phoneNumberId || process.env.PHONE_NUMBER_ID;
   const recipient = normalizePhoneNumber(to);
 
   if (!accessToken || !phoneNumberId) {
@@ -170,9 +170,9 @@ async function sendWhatsAppMedia(to, type, mediaId, caption, filename, contextMe
   return { messageId, response: result };
 }
 
-async function checkWhatsAppConnection() {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneNumberId = process.env.PHONE_NUMBER_ID;
+async function checkWhatsAppConnection(credentials = {}) {
+  const accessToken = credentials.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = credentials.phoneNumberId || process.env.PHONE_NUMBER_ID;
   if (!accessToken || !phoneNumberId) {
     return {
       connected: false,
