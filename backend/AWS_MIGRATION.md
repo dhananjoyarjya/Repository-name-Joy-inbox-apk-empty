@@ -48,5 +48,11 @@ Webhook compatibility boundary:
 
 This is a credential-loading foundation, not a completed customer send flow. Customer-authorized outbound routing, registry lookup by workspace, tenant-aware media upload/download, S3 key isolation, and owner dashboard integration remain pending. Before enabling it in Lambda, grant the execution role `secretsmanager:GetSecretValue` only for the intended Joy Inbox secret ARN pattern and verify the secret JSON shape in a non-production environment.
 
+## Workspace customer text-send API (development branch)
+
+The authenticated `POST /customer/send` route resolves the caller's provisioned workspace, loads the requested active WhatsApp number from the registry, rejects numbers assigned to another workspace, retrieves the number's access token from Secrets Manager, and sends text using those tenant credentials. The outbound text is persisted under that workspace's chat/message partition and chat index. The route accepts a UUID `clientMessageId` for client correlation.
+
+This endpoint is a first text-only integration step, not a production-ready send pipeline. Workspace-scoped idempotency/duplicate-send protection, rate limiting, template messages, media sends, dashboard UI wiring, and end-to-end Meta sandbox tests must be completed before production use. The route requires an active registry record whose `workspaceId` matches the authenticated Cognito user's workspace and whose `credentialSecretArn` points to a JSON secret with `accessToken` and `phoneNumberId` fields.
+
 ## Deployment prerequisites
 The Lambda execution role must have least-privilege `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`, and `TransactWriteItems` access to the configured table. The table must have string `PK` and `SK` keys. No AWS account resources are changed by this source-code commit.
