@@ -16,6 +16,7 @@ const { downloadWhatsAppMedia } = require("./media");
 const { OWNER_UID } = require("./owner");
 const { sendIncomingTextNotification } = require("./push");
 const { getWhatsAppNumber } = require("./whatsapp-registry");
+const { getWhatsAppCredentials } = require("./secrets");
 const { getDocumentClient, getTableName } = require("./dynamodb");
 const { createWorkspaceChatStore } = require("./workspace-chat-store");
 const workspaceChatStore = createWorkspaceChatStore({ client: getDocumentClient(), tableName: getTableName() });
@@ -123,7 +124,7 @@ async function saveIncomingMessage(message, contactName) {
   return true;
 }
 
-async function saveIncomingWorkspaceMessage(message, contactName, workspaceId) {
+async function saveIncomingWorkspaceMessage(message, contactName, workspaceId, credentials) {
   const phone = normalizePhoneNumber(message.from);
   const messageId = message.id;
   if (!phone || !messageId) return false;
@@ -139,11 +140,28 @@ async function saveIncomingWorkspaceMessage(message, contactName, workspaceId) {
       (message.type === "location" && message.location
         ? `${message.location.latitude}, ${message.location.longitude}`
         : `${message.type || "Unsupported"} message`));
+  let media = null;
+  let mediaError = "";
+  if (mediaMessage.id) {
+    try {
+      media = await downloadWhatsAppMedia(
+        mediaMessage.id, phone, messageId, mediaMessage.filename,
+        { accessToken: credentials.accessToken, workspaceId }
+      );
+    } catch (error) {
+      mediaError = error instanceof Error ? error.message : "Incoming media could not be retrieved.";
+      console.error("Workspace media retrieval failed:", mediaError);
+    }
+  }
   const item = {
     messageId, direction: "incoming", type: String(message.type || "unknown"), text,
     timestamp, status: "received", source: "whatsapp", sender: phone,
-    mediaId: mediaMessage.id || null, mediaMimeType: mediaMessage.mime_type || null,
-    mediaSize: Number(mediaMessage.file_size) || null,
+    mediaId: media?.mediaId || mediaMessage.id || null,
+    mediaStoragePath: media?.storagePath || null,
+    mediaMimeType: media?.mimeType || mediaMessage.mime_type || null,
+    mediaSize: media?.size || Number(mediaMessage.file_size) || null,
+    mediaSha256: media?.sha256 || null,
+    mediaDownloadError: mediaError || null,
     mediaFilename: String(mediaMessage.filename || "").slice(0, 180) || null,
     ...(contextMessageId ? {
       replyToMessageId: contextMessage?.messageId || contextMessageId,
@@ -231,9 +249,9 @@ async function processWebhookPayload(payload) {
         const contact = contacts.find((item) => item.wa_id === message.from);
         const contactName = contact?.profile?.name || message.from;
         if (tenantNumber) {
-          // Tenant events never enter the legacy owner-wide chat partition.
-          // Per-tenant media retrieval, greetings and push await credential wiring.
-          await saveIncomingWorkspaceMessage(message, contactName, tenantNumber.workspaceId);
+          // Resolve registered workspace credentials; tenant media uses its workspace S3 prefix.
+          const credentials = await getWhatsAppCredentials(tenantNumber);
+          await saveIncomingWorkspaceMessage(message, contactName, tenantNumber.workspaceId, credentials);
           continue;
         }
         const created = await saveIncomingMessage(message, contactName);
