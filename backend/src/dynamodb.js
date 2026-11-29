@@ -427,24 +427,42 @@ async function updateMessageStatus(chatId, messageId, nextStatus) {
   return true;
 }
 
-async function upsertContact(ownerId, phone, contactName) {
+async function upsertContact(ownerId, phone, contactName, details = {}) {
   const normalized = chatKey(phone).PK.slice(5);
   const key = ownerKey(ownerId, `CONTACT#${normalized}`);
   const now = new Date().toISOString();
+  const isManual = details.source === "local";
+  const updateParts = [
+    "entityType = :type", "phone = :phone", "phoneId = :phoneId",
+    "#name = :name", "#source = :source", "updatedAt = :now",
+    "createdAt = if_not_exists(createdAt, :now)"
+  ];
+  const values = {
+    ":type": "CONTACT", ":phone": `+${normalized}`, ":phoneId": normalized,
+    ":name": String(contactName || `+${normalized}`),
+    ":source": details.source || "whatsapp", ":now": now
+  };
+  if (isManual) {
+    updateParts.push("email = :email", "notes = :notes");
+    values[":email"] = String(details.email || "");
+    values[":notes"] = String(details.notes || "");
+  } else {
+    updateParts.push("lastSeenAt = :now", "email = if_not_exists(email, :empty)", "notes = if_not_exists(notes, :empty)");
+    values[":empty"] = "";
+  }
   await getDocumentClient().send(new UpdateCommand({
-    TableName: getTableName(),
-    Key: key,
-    UpdateExpression: "SET entityType = :type, phone = if_not_exists(phone, :phone), phoneId = :phoneId, #name = if_not_exists(#name, :name), #source = if_not_exists(#source, :source), lastSeenAt = :now, updatedAt = :now, createdAt = if_not_exists(createdAt, :now), email = if_not_exists(email, :empty), notes = if_not_exists(notes, :empty)",
+    TableName: getTableName(), Key: key,
+    UpdateExpression: `SET ${updateParts.join(", ")}`,
     ExpressionAttributeNames: { "#name": "name", "#source": "source" },
-    ExpressionAttributeValues: {
-      ":type": "CONTACT",
-      ":phone": `+${normalized}`,
-      ":phoneId": normalized,
-      ":name": String(contactName || `+${normalized}`),
-      ":source": "whatsapp",
-      ":now": now,
-      ":empty": ""
-    }
+    ExpressionAttributeValues: values
+  }));
+  return { id: normalized, phone: `+${normalized}`, name: String(contactName || `+${normalized}`), email: values[":email"] || "", notes: values[":notes"] || "", source: details.source || "whatsapp", updatedAt: now };
+}
+async function deleteContact(ownerId, contactId) {
+  if (!/^[1-9]\\d{6,14}$/.test(String(contactId))) throw new Error("A valid contact ID is required.");
+  await getDocumentClient().send(new DeleteCommand({
+    TableName: getTableName(),
+    Key: ownerKey(ownerId, `CONTACT#${contactId}`)
   }));
 }
 
@@ -646,6 +664,7 @@ module.exports = {
   getMessage,
   updateMessageStatus,
   upsertContact,
+  deleteContact,
   listOwnerItems,
   saveQuickReply,
   deleteQuickReply,
