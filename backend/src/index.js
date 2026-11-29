@@ -726,7 +726,7 @@ async function saveContact(event) {
 function validateQuickReplyBody(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const title = typeof body.title === "string" ? body.title.trim() : "";
-  const shortcut = typeof body.shortcut === "string" ? body.shortcut.trim().replace(/^\\/+/, "").toLowerCase() : "";
+  const shortcut = typeof body.shortcut === "string" ? body.shortcut.trim().replace(/^\/+/, "").toLowerCase() : "";
   const message = typeof body.message === "string" ? body.message.trim() : "";
   if (!title || !message || title.length > 60 || shortcut.length > 30 || message.length > 4096) return null;
   return { title, shortcut, message };
