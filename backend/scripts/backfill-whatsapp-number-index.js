@@ -13,7 +13,7 @@ const {
 
 function buildIndexItem(record) {
   if (!record || record.entityType !== "WHATSAPP_NUMBER") return null;
-  if (typeof record.phoneNumberId !== "string" || !/^\\d{5,32}$/.test(record.phoneNumberId)) {
+  if (typeof record.phoneNumberId !== "string" || !/^\d{5,32}$/.test(record.phoneNumberId)) {
     throw new Error("Registry record has an invalid phoneNumberId.");
   }
   if (typeof record.workspaceId !== "string" || !/^[a-f0-9]{32}$/.test(record.workspaceId)) {
