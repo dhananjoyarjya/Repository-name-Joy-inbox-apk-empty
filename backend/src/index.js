@@ -45,7 +45,9 @@ const {
   markChatDeleted,
   finishChatDeletion,
   getGreetingSettings: getDynamoGreetingSettings,
-  saveGreetingSettings: saveDynamoGreetingSettings
+  saveGreetingSettings: saveDynamoGreetingSettings,
+  upsertContact: upsertDynamoContact,
+  listOwnerItems: listDynamoOwnerItems
 } = require("./dynamodb");
 const {
   getDeviceDocument,
@@ -669,6 +671,56 @@ async function getMessages(event) {
   });
 }
 
+function decodeOwnerCursor(value, ownerId, prefix) {
+  if (!value) return undefined;
+  if (typeof value !== "string" || value.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    const error = new Error("Invalid pagination cursor.");
+    error.statusCode = 400;
+    throw error;
+  }
+  try {
+    const decoded = Buffer.from(value, "base64url").toString("utf8");
+    const key = JSON.parse(decoded);
+    if (
+      Buffer.from(decoded, "utf8").toString("base64url") !== value ||
+      !key || key.PK !== `OWNER#${ownerId}` ||
+      typeof key.SK !== "string" || !key.SK.startsWith(prefix)
+    ) throw new Error("Invalid cursor key.");
+    return { PK: key.PK, SK: key.SK };
+  } catch {
+    const error = new Error("Invalid pagination cursor.");
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+async function getContacts(event) {
+  const owner = await authenticateOwner(event);
+  const params = event.queryStringParameters || {};
+  const limit = params.limit === undefined ? 100 : Number(params.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
+  }
+  const nextKey = decodeOwnerCursor(params.cursor, owner.uid, "CONTACT#");
+  const page = await listDynamoOwnerItems(owner.uid, "CONTACT#", { limit, nextKey });
+  return jsonResponse(event, 200, {
+    contacts: page.items.map(({ PK, SK, entityType, ...contact }) => contact),
+    nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
+  });
+}
+
+async function saveContact(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      typeof body.phone !== "string" || !/^\\+?\\d{6,20}$/.test(body.phone) ||
+      (body.name !== undefined && (typeof body.name !== "string" || body.name.trim().length > 120))) {
+    return jsonResponse(event, 400, { error: "A valid phone number and optional name are required." });
+  }
+  await upsertDynamoContact(owner.uid, body.phone, body.name);
+  return jsonResponse(event, 200, { success: true });
+}
+
 async function getMyWorkspace(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -887,6 +939,24 @@ exports.handler = async (event) => {
       });
     } finally {
       logLatency("lambda_send_ms", startedAt, { media: true });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/contacts")) {
+    try {
+      return await getContacts(event);
+    } catch (error) {
+      console.error("Load contacts failed:", error);
+      return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Contacts could not be loaded." });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/contacts")) {
+    try {
+      return await saveContact(event);
+    } catch (error) {
+      console.error("Save contact failed:", error);
+      return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Contact could not be saved." });
     }
   }
 
