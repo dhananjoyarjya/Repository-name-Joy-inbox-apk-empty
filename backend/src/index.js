@@ -909,10 +909,22 @@ async function sendCustomerMessage(event) {
   if (!number || number.workspaceId !== workspace.workspaceId) {
     return jsonResponse(event, 404, { error: "WhatsApp number is not connected to this workspace." });
   }
-  const credentials = await getWhatsAppCredentials(number);
   const to = normalizePhoneNumber(body.to);
   const messageText = body.text.trim();
-  const result = await sendWhatsAppText(to, messageText, undefined, credentials);
+  const payloadHash = hashSendPayload({ workspaceId: workspace.workspaceId, phoneNumberId: body.phoneNumberId, to, text: messageText });
+  const claim = await workspaceChatStore.claimSendRequest(workspace.workspaceId, to, body.clientMessageId, payloadHash);
+  if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId: body.clientMessageId });
+  if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId: body.clientMessageId });
+
+  let credentials;
+  let result;
+  try {
+    credentials = await getWhatsAppCredentials(number);
+    result = await sendWhatsAppText(to, messageText, undefined, credentials);
+  } catch (error) {
+    if (error.definitive) await workspaceChatStore.markSendRequestFailed(claim.ref, error);
+    throw error;
+  }
   const timestamp = new Date();
   await workspaceChatStore.putMessage(workspace.workspaceId, to, {
     messageId: result.messageId,
@@ -937,6 +949,7 @@ async function sendCustomerMessage(event) {
     lastMessageAt: timestamp.toISOString(),
     lastMessageDirection: "outgoing"
   });
+  await workspaceChatStore.completeSendRequest(claim.ref, result.messageId);
   return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId: body.clientMessageId });
 }
 
