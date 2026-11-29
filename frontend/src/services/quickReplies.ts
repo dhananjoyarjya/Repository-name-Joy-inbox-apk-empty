@@ -18,11 +18,11 @@ async function request(path: string, init: RequestInit = {}) {
   });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "Quick Replies request failed.");
-  return result as { items?: QuickReply[]; item?: QuickReply; id?: string };
+  return result as { quickReplies?: QuickReply[]; quickReply?: QuickReply };
 }
 async function load(userId: string) {
   const result = await request(endpoint());
-  const items = (result.items || []) as QuickReply[];
+  const items = (result.quickReplies || []) as QuickReply[];
   listeners.get(userId)?.forEach((callback) => callback(items));
   return items;
 }
@@ -53,7 +53,7 @@ export function listenToQuickReplies(
 export async function addQuickReply(userId: string, data: { title: string; shortcut: string; message: string }) {
   const result = await request(endpoint(), { method: "POST", body: JSON.stringify(validate(data)) });
   await load(userId);
-  return { id: result.id };
+  return { id: result.quickReply?.id };
 }
 export async function updateQuickReply(userId: string, replyId: string, data: { title: string; shortcut: string; message: string }) {
   if (!replyId.trim()) throw new Error("Quick Reply ID is required.");
