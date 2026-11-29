@@ -66,13 +66,21 @@ export async function loginWithGoogle(): Promise<void> {
   return startLogin();
 }
 export async function startLogin(): Promise<void> {
+  startHostedAuth("/login");
+}
+
+export async function startSignup(): Promise<void> {
+  startHostedAuth("/signup");
+}
+
+function startHostedAuth(path: "/login" | "/signup"): void {
   config();
   const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
   const state = base64Url(crypto.getRandomValues(new Uint8Array(24)));
   sessionStorage.setItem(VERIFIER_KEY, verifier);
   sessionStorage.setItem(STATE_KEY, state);
   const challenge = await sha256(verifier);
-  const url = new URL(`${DOMAIN}/oauth2/authorize`);
+  const url = new URL(`${DOMAIN}${path === "/signup" ? "/signup" : "/login"}`);
   url.search = new URLSearchParams({
     client_id: CLIENT_ID!, response_type: "code", scope: "email openid phone",
     redirect_uri: REDIRECT_URI!, code_challenge_method: "S256",
