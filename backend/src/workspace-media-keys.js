@@ -23,7 +23,7 @@ function workspaceMessageMediaKey(workspaceId, chatId, messageId) {
   const workspace = normalizeWorkspaceId(workspaceId);
   const chat = normalizeChatId(chatId);
   const message = normalizeMessageId(messageId);
-  return \`workspaces/\${workspace}/messages/\${chat}/\${message}\`;
+  return `workspaces/${workspace}/messages/${chat}/${message}`;
 }
 
 module.exports = { normalizeWorkspaceId, workspaceMessageMediaKey };
