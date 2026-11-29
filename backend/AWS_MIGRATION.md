@@ -54,5 +54,11 @@ The authenticated `POST /customer/send` route resolves the caller's provisioned 
 
 This endpoint is a first text-only integration step, not a production-ready send pipeline. Workspace-scoped idempotency/duplicate-send protection, rate limiting, template messages, media sends, dashboard UI wiring, and end-to-end Meta sandbox tests must be completed before production use. The route requires an active registry record whose `workspaceId` matches the authenticated Cognito user's workspace and whose `credentialSecretArn` points to a JSON secret with `accessToken` and `phoneNumberId` fields.
 
+## Workspace send deduplication and tenant media key isolation
+
+The workspace chat store now supports send-request claims under the workspace/chat partition using a client UUID and SHA-256 payload hash. Reuse of a client ID with a different payload is rejected; completed requests return the prior WhatsApp message ID and in-flight requests return a pending response. This protects the customer text-send endpoint from ordinary client retries without sharing idempotency records between tenants.
+
+The S3 media helper accepts an optional validated workspace ID and writes tenant media under `workspaces/{workspaceId}/messages/{chatId}/{messageId}`. Existing owner media continues using `messages/{chatId}/{messageId}`. Delete and signed-URL helpers recognize both key layouts. The current incoming webhook media downloader and customer media-send route have not yet been converted to pass tenant credentials/workspace IDs; this change establishes isolated key layout only and is not a complete tenant media workflow.
+
 ## Deployment prerequisites
 The Lambda execution role must have least-privilege `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`, and `TransactWriteItems` access to the configured table. The table must have string `PK` and `SK` keys. No AWS account resources are changed by this source-code commit.
