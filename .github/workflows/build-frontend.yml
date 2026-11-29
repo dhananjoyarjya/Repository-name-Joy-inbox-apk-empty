@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - aws-only-migration
+      - workspace-isolation-integration
     paths:
       - "frontend/**"
       - ".github/workflows/build-frontend.yml"
@@ -30,6 +31,10 @@ jobs:
       - name: Install locked dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
 
       - name: Type-check and build frontend
         working-directory: frontend
