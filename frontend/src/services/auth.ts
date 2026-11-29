@@ -73,7 +73,7 @@ export async function startSignup(): Promise<void> {
   startHostedAuth("/signup");
 }
 
-function startHostedAuth(path: "/login" | "/signup"): void {
+async function startHostedAuth(path: "/login" | "/signup"): Promise<void> {
   config();
   const verifier = base64Url(crypto.getRandomValues(new Uint8Array(32)));
   const state = base64Url(crypto.getRandomValues(new Uint8Array(24)));
