@@ -33,13 +33,13 @@ function normalizeMessage(message: ChatMessage): ChatMessage {
 }
 export async function getChatById(chatId: string): Promise<Chat | null> {
   if (!/^\d{6,20}$/.test(chatId)) return null;
-  const result = await request<ChatPage>(`chats?limit=100`);
+  const result = await request<ChatPage>(`customer/chats?limit=100`);
   const chat = (result.chats || []).find((item) => item.id === chatId || item.customerPhone?.replace(/\D/g, "") === chatId);
   return chat ? normalizeChat(chat) : null;
 }
 export async function getWhatsAppMessage(chatId: string, messageId: string): Promise<ChatMessage | null> {
   if (!/^\d{6,20}$/.test(chatId) || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) return null;
-  const result = await request<MessagePage>(`messages?chatId=${encodeURIComponent(chatId)}&limit=100`);
+  const result = await request<MessagePage>(`customer/messages?chatId=${encodeURIComponent(chatId)}&limit=100`);
   const message = (result.messages || []).find((item) => item.messageId === messageId || item.id === messageId);
   return message ? normalizeMessage(message) : null;
 }
@@ -52,7 +52,7 @@ export function listenToChats(
   let cursor: string | null = null;
   const refresh = async () => {
     try {
-      const result = await request<ChatPage>(`chats?limit=${CHAT_PAGE_SIZE}`);
+      const result = await request<ChatPage>(`customer/chats?limit=${CHAT_PAGE_SIZE}`);
       if (!active) return;
       cursor = result.nextCursor || null;
       const chats = (result.chats || []).map(normalizeChat);
@@ -66,7 +66,7 @@ export function listenToChats(
   return () => { active = false; if (timer) clearInterval(timer); };
 }
 export async function loadOlderChats(cursor: string): Promise<{ chats: Chat[]; cursor: string | null; hasOlder: boolean }> {
-  const result = await request<ChatPage>(`chats?limit=${CHAT_PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}`);
+  const result = await request<ChatPage>(`customer/chats?limit=${CHAT_PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}`);
   return { chats: (result.chats || []).map(normalizeChat), cursor: result.nextCursor || null, hasOlder: Boolean(result.nextCursor) };
 }
 export function listenToMessages(
@@ -79,7 +79,7 @@ export function listenToMessages(
   let cursor: string | null = null;
   const refresh = async () => {
     try {
-      const result = await request<MessagePage>(`messages?chatId=${encodeURIComponent(chatId)}&limit=${MESSAGE_PAGE_SIZE}`);
+      const result = await request<MessagePage>(`customer/messages?chatId=${encodeURIComponent(chatId)}&limit=${MESSAGE_PAGE_SIZE}`);
       if (!active) return;
       cursor = result.nextCursor || null;
       callback((result.messages || []).map(normalizeMessage).reverse(), cursor, Boolean(cursor));
@@ -100,7 +100,7 @@ export function listenToPinnedMessages(
   let timer: ReturnType<typeof setInterval> | undefined;
   const refresh = async () => {
     try {
-      const result = await request<MessagePage>(`messages?chatId=${encodeURIComponent(chatId)}&limit=100`);
+      const result = await request<MessagePage>(`customer/messages?chatId=${encodeURIComponent(chatId)}&limit=100`);
       if (active) callback((result.messages || []).filter((item) => item.pinned).map(normalizeMessage));
     } catch (error) {
       if (active) onError?.(error instanceof Error ? error : new Error("Pinned messages could not load."));
@@ -111,7 +111,7 @@ export function listenToPinnedMessages(
   return () => { active = false; if (timer) clearInterval(timer); };
 }
 export async function loadOlderMessages(chatId: string, cursor: string): Promise<{ messages: ChatMessage[]; cursor: string | null; hasOlder: boolean }> {
-  const result = await request<MessagePage>(`messages?chatId=${encodeURIComponent(chatId)}&limit=${MESSAGE_PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}`);
+  const result = await request<MessagePage>(`customer/messages?chatId=${encodeURIComponent(chatId)}&limit=${MESSAGE_PAGE_SIZE}&cursor=${encodeURIComponent(cursor)}`);
   return {
     messages: (result.messages || []).map(normalizeMessage).reverse(),
     cursor: result.nextCursor || null,
