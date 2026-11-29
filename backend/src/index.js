@@ -49,6 +49,8 @@ const {
   upsertContact: upsertDynamoContact,
   deleteContact: deleteDynamoContact,
   listOwnerItems: listDynamoOwnerItems,
+  upsertChatIndex: upsertDynamoChatIndex,
+  deleteChatIndex: deleteDynamoChatIndex,
   saveQuickReply: saveDynamoQuickReply,
   deleteQuickReply: deleteDynamoQuickReply
 } = require("./dynamodb");
@@ -237,11 +239,14 @@ async function sendMessage(event) {
     ...getReplyMessageFields(replyContext),
     sender: "owner"
   }, { createOnly: true });
-  await updateDynamoChat(chatId, {
+  const updatedChat = await updateDynamoChat(chatId, {
     customerPhone: chatId,
     lastMessage: messageText,
     lastMessageAt: timestamp.toISOString(),
     lastMessageDirection: "outgoing"
+  });
+  await upsertDynamoChatIndex(OWNER_UID, chatId, updatedChat || {
+    customerPhone: chatId, lastMessage: messageText, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing"
   });
   await completeSendRequest(claim.ref, result.messageId);
   logLatency("dynamodb_send_persistence_ms", persistenceStartedAt);
