@@ -62,3 +62,18 @@ The S3 media helper accepts an optional validated workspace ID and writes tenant
 
 ## Deployment prerequisites
 The Lambda execution role must have least-privilege `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`, and `TransactWriteItems` access to the configured table. The table must have string `PK` and `SK` keys. No AWS account resources are changed by this source-code commit.
+
+
+## Existing WhatsApp number index backfill
+
+The development branch includes `scripts/backfill-whatsapp-number-index.js` to create the workspace lookup items for existing `WHATSAPP_NUMBER` registry records. It scans the configured DynamoDB table and validates each source record's Meta phone number ID, workspace ID, and status. It never copies the Secrets Manager ARN or access token into the index item, never overwrites an existing key, and stops on a conflicting index record.
+
+Run from the `backend` directory with AWS credentials for the intended account/region:
+```sh
+node scripts/backfill-whatsapp-number-index.js
+```
+This is dry-run only. Review the reported table, region, scanned count, and eligible count before enabling writes:
+```sh
+node scripts/backfill-whatsapp-number-index.js --apply
+```
+The apply run requires least-privilege DynamoDB `Scan`, `PutItem`, and `GetItem` permissions on the configured table. Do not run it against production until the dry-run output is reviewed and the table/account/region are confirmed. The script has not been run against AWS by this repository change; no live records have been modified.
