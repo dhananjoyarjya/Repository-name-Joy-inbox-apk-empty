@@ -294,6 +294,33 @@ function ownerKey(ownerId, suffix) {
   return { PK: `OWNER#${ownerId}`, SK: suffix };
 }
 
+async function upsertChatIndex(ownerId, chatId, chat = {}) {
+  const normalized = chatKey(chatId).PK.slice(5);
+  const key = ownerKey(ownerId, `CHAT#${normalized}`);
+  const now = new Date().toISOString();
+  const item = {
+    ...key,
+    entityType: "CHAT_INDEX",
+    chatId: normalized,
+    customerPhone: chat.customerPhone || `+${normalized}`,
+    customerName: chat.customerName || chat.contactName || `+${normalized}`,
+    lastMessage: String(chat.lastMessage || ""),
+    lastMessageAt: chat.lastMessageAt || now,
+    lastMessageDirection: chat.lastMessageDirection || "incoming",
+    unreadCount: Number.isInteger(chat.unreadCount) ? chat.unreadCount : 0,
+    pinned: Boolean(chat.pinned),
+    archived: Boolean(chat.archived),
+    updatedAt: now
+  };
+  await getDocumentClient().send(new PutCommand({ TableName: getTableName(), Item: item }));
+  return item;
+}
+
+async function deleteChatIndex(ownerId, chatId) {
+  const normalized = chatKey(chatId).PK.slice(5);
+  await deleteItem(ownerKey(ownerId, `CHAT#${normalized}`));
+}
+
 async function listOwnerItems(ownerId, prefix, { limit = 100, nextKey } = {}) {
   if (typeof prefix !== "string" || !/^[A-Z_#-]{2,40}$/.test(prefix)) {
     throw new Error("A valid owner item prefix is required.");
@@ -666,6 +693,8 @@ module.exports = {
   upsertContact,
   deleteContact,
   listOwnerItems,
+  upsertChatIndex,
+  deleteChatIndex,
   saveQuickReply,
   deleteQuickReply,
   getGreetingSettings,
