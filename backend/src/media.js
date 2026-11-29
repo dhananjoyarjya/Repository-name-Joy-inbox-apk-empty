@@ -109,7 +109,7 @@ function validateMediaContent(mimeType, buffer) {
   }
 }
 
-async function saveMessageMedia(chatId, messageId, buffer, mimeType, filename) {
+async function saveMessageMedia(chatId, messageId, buffer, mimeType, filename, workspaceId) {
   const safeChatId = safeObjectId(chatId);
   const safeMessageId = safeObjectId(messageId);
 
@@ -119,7 +119,8 @@ async function saveMessageMedia(chatId, messageId, buffer, mimeType, filename) {
 
   const normalizedType = validateMedia(mimeType, buffer.length, MAX_INCOMING_BYTES);
   validateMediaContent(normalizedType, buffer);
-  const storagePath = `messages/${safeChatId}/${safeMessageId}`;
+  if (workspaceId !== undefined && (typeof workspaceId !== "string" || !/^[a-f0-9]{32}$/.test(workspaceId))) throw new Error("A valid workspace ID is required for tenant media storage.");
+  const storagePath = workspaceId ? `workspaces/${workspaceId}/messages/${safeChatId}/${safeMessageId}` : `messages/${safeChatId}/${safeMessageId}`;
   await getS3Client().send(new PutObjectCommand({
     Bucket: getStorageBucket(),
     Key: storagePath,
