@@ -34,12 +34,16 @@ test("registry records bind one Meta number to one validated workspace", () => {
 test("registry rejects malformed Meta IDs and workspace IDs", () => {
   assert.throws(() => normalizePhoneNumberId("abc123"));
   assert.throws(() => normalizePhoneNumberId("123"));
+  assert.equal(normalizePhoneNumberId(phoneNumberId), phoneNumberId);
   assert.throws(() => normalizeWorkspaceId("../workspace"));
   assert.throws(() => buildWhatsAppNumberRecord({
     phoneNumberId,
     workspaceId,
     credentialSecretArn: "plain-text-token"
   }), /Secrets Manager/);
+  assert.throws(() => buildWhatsAppNumberRecord({
+    phoneNumberId, workspaceId
+  }), /requires a Secrets Manager credential ARN/);
 });
 
 test("registry rejects invalid status and business account IDs", () => {
