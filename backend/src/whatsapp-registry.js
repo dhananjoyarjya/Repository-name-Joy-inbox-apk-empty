@@ -58,9 +58,12 @@ function buildWhatsAppNumberRecord({ phoneNumberId, workspaceId, businessAccount
   if (!["active", "disabled", "pending"].includes(status)) {
     throw new Error("WhatsApp number status is invalid.");
   }
+  if (status === "active" && !credentialSecretArn) {
+    throw new Error("An active WhatsApp number requires a Secrets Manager credential ARN.");
+  }
   if (credentialSecretArn !== undefined &&
       (typeof credentialSecretArn !== "string" || credentialSecretArn.length > 2048 ||
-       !credentialSecretArn.startsWith("arn:aws:secretsmanager:"))) {
+       !/^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$/.test(credentialSecretArn))) {
     throw new Error("Credentials must be stored in AWS Secrets Manager and referenced by ARN.");
   }
   const now = new Date().toISOString();
