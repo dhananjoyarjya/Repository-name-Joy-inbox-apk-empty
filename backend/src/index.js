@@ -713,7 +713,7 @@ async function saveContact(event) {
   const owner = await authenticateOwner(event);
   const body = parseBody(event);
   if (!body || typeof body !== "object" || Array.isArray(body) ||
-      typeof body.phone !== "string" || !/^\\+?\\d{6,20}$/.test(body.phone) ||
+      typeof body.phone !== "string" || !/^\+?\d{6,20}$/.test(body.phone) ||
       (body.name !== undefined && (typeof body.name !== "string" || body.name.trim().length > 120))) {
     return jsonResponse(event, 400, { error: "A valid phone number and optional name are required." });
   }
