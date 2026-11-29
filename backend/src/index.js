@@ -39,6 +39,7 @@ const {
   putMessage: putDynamoMessage,
   updateChat: updateDynamoChat,
   getMessage: getDynamoMessage,
+  listMessages: listDynamoMessages,
   updateMessage: updateDynamoMessage,
   deleteMessages: deleteDynamoMessages,
   markChatDeleted,
@@ -613,6 +614,61 @@ async function retrieveMessageMedia(event) {
   return jsonResponse(event, 200, media);
 }
 
+
+function decodeMessageCursor(value, chatId) {
+  if (!value) return undefined;
+  if (typeof value !== "string" || value.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    const error = new Error("Invalid message cursor.");
+    error.statusCode = 400;
+    throw error;
+  }
+  try {
+    const decoded = Buffer.from(value, "base64url").toString("utf8");
+    const key = JSON.parse(decoded);
+    const expectedPk = `CHAT#${chatId}`;
+    if (
+      Buffer.from(decoded, "utf8").toString("base64url") !== value ||
+      !key ||
+      typeof key !== "object" ||
+      key.PK !== expectedPk ||
+      typeof key.SK !== "string" ||
+      !key.SK.startsWith("MESSAGE#")
+    ) {
+      throw new Error("Invalid cursor key.");
+    }
+    return { PK: key.PK, SK: key.SK };
+  } catch {
+    const error = new Error("Invalid message cursor.");
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+async function getMessages(event) {
+  await authenticateOwner(event);
+  const params = event.queryStringParameters || {};
+  const chatId = normalizePhoneNumber(params.chatId);
+  if (typeof params.chatId !== "string" || !/^\\+?\\d{6,20}$/.test(params.chatId) || !chatId) {
+    return jsonResponse(event, 400, { error: "A valid chatId is required." });
+  }
+  const requestedLimit = params.limit === undefined ? 50 : Number(params.limit);
+  if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) {
+    return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
+  }
+  const chat = await getDynamoChat(chatId);
+  if (!chat) return jsonResponse(event, 404, { error: "Conversation was not found." });
+  const nextKey = decodeMessageCursor(params.cursor, chatId);
+  const page = await listDynamoMessages(chatId, { limit: requestedLimit, nextKey });
+  const nextCursor = page.nextKey
+    ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url")
+    : null;
+  return jsonResponse(event, 200, {
+    chatId,
+    messages: page.items,
+    nextCursor
+  });
+}
+
 async function getMyWorkspace(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -831,6 +887,17 @@ exports.handler = async (event) => {
       });
     } finally {
       logLatency("lambda_send_ms", startedAt, { media: true });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/messages")) {
+    try {
+      return await getMessages(event);
+    } catch (error) {
+      console.error("Load messages failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Messages could not be loaded."
+      });
     }
   }
 
