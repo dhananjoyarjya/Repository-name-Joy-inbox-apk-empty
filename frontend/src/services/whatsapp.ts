@@ -1,5 +1,5 @@
 
-import { auth } from "../firebase/config";
+import { getAccessToken } from "./auth";
 import type { ReplyContext } from "../types";
 
 const API_URL = import.meta.env.VITE_API_BASE_URL;
@@ -43,13 +43,7 @@ export async function sendWhatsAppMessage(
     throw new Error("AWS API URL is not configured.");
   }
 
-  const user = auth.currentUser;
-
-  if (!user) {
-    throw new Error("Please sign in again.");
-  }
-
-  const idToken = await user.getIdToken();
+  const idToken = getAccessToken();
 
   const response = await fetch(
     `${API_URL.replace(/\/$/, "")}/send`,
@@ -177,17 +171,11 @@ export async function updateWhatsAppChatState(
     throw new Error("AWS API URL is not configured.");
   }
 
-  const user = auth.currentUser;
-
-  if (!user) {
-    throw new Error("Please sign in again.");
-  }
-
   if (!/^\+?\d{6,20}$/.test(chatId)) {
     throw new Error("Conversation phone number is invalid.");
   }
 
-  const idToken = await user.getIdToken();
+  const idToken = getAccessToken();
   const response = await fetch(
     `${API_URL.replace(/\/$/, "")}/chat-state`,
     {
@@ -285,9 +273,7 @@ export function validateWhatsAppAttachment(file: File): "image" | "video" | "aud
 }
 
 function getIdToken() {
-  const user = auth.currentUser;
-  if (!user) throw new Error("Please sign in again.");
-  return user.getIdToken();
+  return getAccessToken();
 }
 
 export async function sendWhatsAppAttachment(
