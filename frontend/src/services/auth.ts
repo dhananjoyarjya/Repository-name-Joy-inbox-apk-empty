@@ -80,11 +80,12 @@ function startHostedAuth(path: "/login" | "/signup"): void {
   sessionStorage.setItem(VERIFIER_KEY, verifier);
   sessionStorage.setItem(STATE_KEY, state);
   const challenge = await sha256(verifier);
-  const url = new URL(`${DOMAIN}${path === "/signup" ? "/signup" : "/login"}`);
+  const url = new URL(`${DOMAIN}/oauth2/authorize`);
   url.search = new URLSearchParams({
     client_id: CLIENT_ID!, response_type: "code", scope: "email openid phone",
     redirect_uri: REDIRECT_URI!, code_challenge_method: "S256",
     code_challenge: challenge, state,
+    ...(path === "/signup" ? { screen_hint: "signup" } : {}),
   }).toString();
   window.location.assign(url.toString());
 }
