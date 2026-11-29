@@ -34,7 +34,7 @@ test("message writes and paginated reads stay in workspace chat partition", asyn
   const timestamp = new Date("2026-11-29T10:00:00.000Z");
   const item = await store.putMessage(workspaceA, "919876543210", { messageId: "wamid.1", timestamp });
   assert.equal(item.entityType, "WORKSPACE_MESSAGE");
-  assert.equal(item.PK, \`WORKSPACE#\${workspaceA}#CHAT#919876543210\`);
+  assert.equal(item.PK, `WORKSPACE#${workspaceA}#CHAT#919876543210`);
   const page = await store.listMessages(workspaceA, "919876543210", { limit: 25 });
   assert.equal(page.items[0].messageId, "m1");
   assert.equal(sent.at(-1).input.ExpressionAttributeValues[":pk"], item.PK);
@@ -44,4 +44,26 @@ test("message writes and paginated reads stay in workspace chat partition", asyn
 test("store rejects invalid page sizes and table names", async () => {
   await assert.rejects(() => store.listMessages(workspaceA, "919876543210", { limit: 101 }));
   assert.throws(() => createWorkspaceChatStore({ client, tableName: "bad table" }));
+});
+
+
+test("workspace chat listing is partitioned by workspace", async () => {
+  await store.listChats(workspaceA, { limit: 20 });
+  const command = sent.at(-1);
+  assert.equal(command.input.ExpressionAttributeValues[":pk"], `WORKSPACE#${workspaceA}#CHATS`);
+  assert.equal(command.input.ExpressionAttributeValues[":prefix"], "CHAT#");
+  assert.equal(command.input.Limit, 20);
+});
+
+test("inbound message transaction writes only to the selected workspace", async () => {
+  const timestamp = new Date("2026-11-29T11:00:00.000Z");
+  await store.saveIncomingMessage(workspaceB, "919876543210", {
+    messageId: "wamid.inbound.1", timestamp, text: "hello", status: "received"
+  }, { customerName: "Customer", lastMessage: "hello" });
+  const transaction = sent.at(-1).input.TransactItems;
+  assert.equal(transaction.length, 3);
+  assert.equal(transaction[0].Put.Item.workspaceId, workspaceB);
+  assert.equal(transaction[0].Put.Item.PK, `WORKSPACE#${workspaceB}#CHAT#919876543210`);
+  assert.equal(transaction[1].Update.Key.PK, transaction[0].Put.Item.PK);
+  assert.equal(transaction[2].Update.Key.PK, `WORKSPACE#${workspaceB}#CHATS`);
 });
