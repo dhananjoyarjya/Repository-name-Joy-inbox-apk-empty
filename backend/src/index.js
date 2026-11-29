@@ -26,7 +26,8 @@ const {
   uploadWhatsAppMedia,
   validateMedia
 } = require("./media");
-const { OWNER_UID } = require("./owner");\nconst { getWorkspaceForUser } = require("./workspaces");
+const { OWNER_UID } = require("./owner");
+const { getWorkspaceForUser } = require("./workspaces");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
