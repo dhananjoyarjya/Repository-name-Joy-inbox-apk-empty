@@ -28,6 +28,8 @@ const {
 } = require("./media");
 const { OWNER_UID } = require("./owner");
 const { getWorkspaceForUser } = require("./workspaces");
+const { getWhatsAppNumber } = require("./whatsapp-registry");
+const { getWhatsAppCredentials } = require("./secrets");
 const { createWorkspaceChatStore } = require("./workspace-chat-store");
 const { getDocumentClient: getWorkspaceDocumentClient } = require("./dynamodb");
 const { getTableName: getWorkspaceTableName } = require("./dynamodb");
@@ -885,6 +887,59 @@ async function getCustomerMessages(event) {
   });
 }
 
+async function sendCustomerMessage(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+
+  let body;
+  try { body = parseBody(event); }
+  catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(key => !["phoneNumberId", "to", "chatId", "text", "clientMessageId"].includes(key)) ||
+      typeof body.phoneNumberId !== "string" || !/^\\d{5,32}$/.test(body.phoneNumberId) ||
+      typeof body.to !== "string" || !/^\\+?\\d{6,20}$/.test(body.to) ||
+      (body.chatId !== undefined && body.chatId !== body.to) ||
+      typeof body.text !== "string" || !body.text.trim() || body.text.trim().length > 4096 ||
+      typeof body.clientMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.clientMessageId)) {
+    return jsonResponse(event, 400, { error: "Valid phoneNumberId, recipient, text and clientMessageId are required." });
+  }
+
+  const number = await getWhatsAppNumber(body.phoneNumberId);
+  if (!number || number.workspaceId !== workspace.workspaceId) {
+    return jsonResponse(event, 404, { error: "WhatsApp number is not connected to this workspace." });
+  }
+  const credentials = await getWhatsAppCredentials(number);
+  const to = normalizePhoneNumber(body.to);
+  const messageText = body.text.trim();
+  const result = await sendWhatsAppText(to, messageText, undefined, credentials);
+  const timestamp = new Date();
+  await workspaceChatStore.putMessage(workspace.workspaceId, to, {
+    messageId: result.messageId,
+    clientMessageId: body.clientMessageId,
+    direction: "outgoing",
+    type: "text",
+    text: messageText,
+    timestamp,
+    status: "sent",
+    sender: "business",
+    source: "customer_dashboard"
+  }, { createOnly: true });
+  await workspaceChatStore.putChat(workspace.workspaceId, to, {
+    customerPhone: to,
+    lastMessage: messageText,
+    lastMessageAt: timestamp.toISOString(),
+    lastMessageDirection: "outgoing"
+  });
+  await workspaceChatStore.upsertChatIndex(workspace.workspaceId, to, {
+    customerPhone: to,
+    lastMessage: messageText,
+    lastMessageAt: timestamp.toISOString(),
+    lastMessageDirection: "outgoing"
+  });
+  return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId: body.clientMessageId });
+}
+
 async function getMyWorkspace(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -1172,6 +1227,17 @@ exports.handler = async (event) => {
         error: error.statusCode
           ? error.message
           : "Media could not be retrieved."
+      });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/send")) {
+    try { return await sendCustomerMessage(event); }
+    catch (error) {
+      console.error("Send customer message failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer message could not be sent.",
+        retryable: error.retryable ?? !error.definitive
       });
     }
   }
