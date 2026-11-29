@@ -58,7 +58,7 @@ export async function sendWhatsAppMessage(
     throw new Error(workspaceResult.error || "Your Joy Inbox workspace could not be loaded.");
   }
   const activeNumber = (workspaceResult.whatsappNumbers || []).find(
-    (number) => number.status === "active" && /^\\d{5,32}$/.test(number.phoneNumberId)
+    (number) => number.status === "active" && /^\d{5,32}$/.test(number.phoneNumberId)
   );
   if (!activeNumber) {
     throw new Error("Connect a WhatsApp Business number to this workspace before sending messages.");
