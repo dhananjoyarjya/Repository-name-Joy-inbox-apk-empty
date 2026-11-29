@@ -110,11 +110,11 @@ function createWorkspaceChatStore({ client, tableName }) {
         ":last": String(attributes.lastMessage || ""),
         ":at": attributes.lastMessageAt || now,
         ":direction": attributes.lastMessageDirection || "incoming",
-        ":now": now, ":one": 1
+        ":now": now
       };
       await client.send(new UpdateCommand({
         TableName: table, Key: key,
-        UpdateExpression: "SET entityType = :type, workspaceId = :workspace, chatId = :chatId, customerPhone = :phone, #name = :name, lastMessage = :last, lastMessageAt = :at, lastMessageDirection = :direction, updatedAt = :now ADD unreadCount :one",
+        UpdateExpression: "SET entityType = :type, workspaceId = :workspace, chatId = :chatId, customerPhone = :phone, #name = :name, lastMessage = :last, lastMessageAt = :at, lastMessageDirection = :direction, updatedAt = :now",
         ExpressionAttributeNames: names, ExpressionAttributeValues: values
       }));
     },
