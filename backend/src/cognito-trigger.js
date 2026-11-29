@@ -18,7 +18,7 @@ function getCognitoClient() {
 
 function getUserPoolId(event) {
   const userPoolId = event?.userPoolId || process.env.COGNITO_USER_POOL_ID;
-  if (typeof userPoolId !== "string" || !/^[a-z]{2}-[a-z]+-\\d_[A-Za-z0-9-]+$/.test(userPoolId)) {
+  if (typeof userPoolId !== "string" || !/^[a-z]{2}-[a-z]+-\d_[A-Za-z0-9-]+$/.test(userPoolId)) {
     throw new Error("A valid Cognito user pool ID is required by the post-confirmation trigger.");
   }
   return userPoolId;
