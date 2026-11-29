@@ -28,6 +28,14 @@ const {
 } = require("./media");
 const { OWNER_UID } = require("./owner");
 const { getWorkspaceForUser } = require("./workspaces");
+const { createWorkspaceChatStore } = require("./workspace-chat-store");
+const { getDocumentClient: getWorkspaceDocumentClient } = require("./dynamodb");
+const { getTableName: getWorkspaceTableName } = require("./dynamodb");
+const { workspaceChatKey, workspaceOwnerIndexKey } = require("./workspace-keys");
+const workspaceChatStore = createWorkspaceChatStore({
+  client: getWorkspaceDocumentClient(),
+  tableName: getWorkspaceTableName()
+});
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -811,6 +819,72 @@ async function removeQuickReply(event) {
   return jsonResponse(event, 200, { success: true });
 }
 
+function decodeWorkspaceCursor(value, expectedPk, prefix) {
+  if (!value) return undefined;
+  if (typeof value !== "string" || value.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    const error = new Error("Invalid pagination cursor.");
+    error.statusCode = 400;
+    throw error;
+  }
+  try {
+    const decoded = Buffer.from(value, "base64url").toString("utf8");
+    const key = JSON.parse(decoded);
+    if (Buffer.from(decoded, "utf8").toString("base64url") !== value ||
+        !key || key.PK !== expectedPk || typeof key.SK !== "string" ||
+        !key.SK.startsWith(prefix)) throw new Error("Invalid cursor key.");
+    return { PK: key.PK, SK: key.SK };
+  } catch {
+    const error = new Error("Invalid pagination cursor.");
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+async function getCustomerChats(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const params = event.queryStringParameters || {};
+  const limit = params.limit === undefined ? 50 : Number(params.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
+  }
+  const indexPk = workspaceOwnerIndexKey(workspace.workspaceId, "000000000000").PK;
+  const nextKey = decodeWorkspaceCursor(params.cursor, indexPk, "CHAT#");
+  const page = await workspaceChatStore.listChats(workspace.workspaceId, { limit, nextKey });
+  return jsonResponse(event, 200, {
+    chats: page.items.map(({ PK, SK, entityType, ...chat }) => chat),
+    nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
+  });
+}
+
+async function getCustomerMessages(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const params = event.queryStringParameters || {};
+  const chatId = normalizePhoneNumber(params.chatId);
+  if (typeof params.chatId !== "string" || !/^\\+?\\d{6,20}$/.test(params.chatId) || !chatId) {
+    return jsonResponse(event, 400, { error: "A valid chatId is required." });
+  }
+  const limit = params.limit === undefined ? 50 : Number(params.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
+  }
+  const chat = await workspaceChatStore.getChat(workspace.workspaceId, chatId);
+  if (!chat || chat.workspaceId !== workspace.workspaceId) {
+    return jsonResponse(event, 404, { error: "Conversation was not found." });
+  }
+  const key = workspaceChatKey(workspace.workspaceId, chatId);
+  const nextKey = decodeWorkspaceCursor(params.cursor, key.PK, "MESSAGE#");
+  const page = await workspaceChatStore.listMessages(workspace.workspaceId, chatId, { limit, nextKey });
+  return jsonResponse(event, 200, {
+    chatId,
+    messages: page.items,
+    nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
+  });
+}
+
 async function getMyWorkspace(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -1098,6 +1172,26 @@ exports.handler = async (event) => {
         error: error.statusCode
           ? error.message
           : "Media could not be retrieved."
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/chats")) {
+    try { return await getCustomerChats(event); }
+    catch (error) {
+      console.error("Load customer chats failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer conversations could not be loaded."
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/messages")) {
+    try { return await getCustomerMessages(event); }
+    catch (error) {
+      console.error("Load customer messages failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer messages could not be loaded."
       });
     }
   }
