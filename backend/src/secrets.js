@@ -21,7 +21,7 @@ function parseWhatsAppSecret(value, expectedPhoneNumberId) {
   const accessToken = secret?.accessToken;
   const phoneNumberId = secret?.phoneNumberId;
   if (typeof accessToken !== "string" || accessToken.length < 20 || accessToken.length > 8192 ||
-      typeof phoneNumberId !== "string" || !/^\\d{5,32}$/.test(phoneNumberId) ||
+      typeof phoneNumberId !== "string" || !/^[0-9]{5,32}$/.test(phoneNumberId) ||
       phoneNumberId !== expectedPhoneNumberId) {
     throw new Error("WhatsApp credential secret is invalid or does not match the registered number.");
   }
