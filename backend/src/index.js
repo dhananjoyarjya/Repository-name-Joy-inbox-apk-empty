@@ -961,6 +961,32 @@ async function sendCustomerMessage(event) {
   return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId: body.clientMessageId });
 }
 
+async function getCustomerSubscription(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) {
+    return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  }
+  const subscription = workspace.subscription;
+  const status = getSubscriptionStatus(subscription);
+  const now = Date.now();
+  const trialEndsAt = subscription?.trialEndsAt || null;
+  const trialEndsAtMs = trialEndsAt ? Date.parse(trialEndsAt) : NaN;
+  const remainingMs = status === "trialing" && Number.isFinite(trialEndsAtMs)
+    ? Math.max(0, trialEndsAtMs - now)
+    : 0;
+  return jsonResponse(event, 200, {
+    workspaceId: workspace.workspaceId,
+    planId: subscription?.planId || null,
+    status,
+    trialStartedAt: subscription?.trialStartedAt || null,
+    trialEndsAt,
+    remainingSeconds: Math.ceil(remainingMs / 1000),
+    currentPeriodEndsAt: subscription?.currentPeriodEndsAt || null,
+    entitled: isSubscriptionEntitled(subscription)
+  });
+}
+
 async function getMyWorkspace(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -1288,6 +1314,17 @@ exports.handler = async (event) => {
       console.error("Load customer messages failed:", error);
       return jsonResponse(event, error.statusCode || 500, {
         error: error.statusCode ? error.message : "Customer messages could not be loaded."
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/subscription")) {
+    try {
+      return await getCustomerSubscription(event);
+    } catch (error) {
+      console.error("Load customer subscription failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer subscription could not be loaded."
       });
     }
   }
