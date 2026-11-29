@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - aws-only-migration
+      - workspace-isolation-integration
     paths:
       - "backend/**"
       - ".github/workflows/build-lambda-deployment.yml"
