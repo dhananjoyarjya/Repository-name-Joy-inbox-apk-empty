@@ -5,7 +5,8 @@ const API_URL = import.meta.env.VITE_API_BASE_URL;
 const MESSAGE_PAGE_SIZE = 50;
 const CHAT_PAGE_SIZE = 50;
 type Page<T> = { items: T[]; nextCursor: string | null };
-type ChatRecord = Chat & { chatId?: string; lastMessageAt?: string | number | Date | null };\ntype ChatPage = { chats?: ChatRecord[]; nextCursor?: string | null };
+type ChatRecord = Chat & { chatId?: string; lastMessageAt?: string | number | Date | null };
+type ChatPage = { chats?: ChatRecord[]; nextCursor?: string | null };
 type MessagePage = { messages?: ChatMessage[]; nextCursor?: string | null };
 
 function endpoint(path: string) {
