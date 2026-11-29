@@ -159,6 +159,67 @@ function createWorkspaceChatStore({ client, tableName }) {
         throw error;
       }
     },
+    async claimSendRequest(workspaceId, chatId, clientMessageId, payloadHash) {
+      if (typeof clientMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(clientMessageId) ||
+          typeof payloadHash !== "string" || !/^[a-f0-9]{64}$/.test(payloadHash)) {
+        throw new Error("A valid workspace send request ID and payload hash are required.");
+      }
+      const chatKey = workspaceChatKey(workspaceId, chatId);
+      const key = { PK: chatKey.PK, SK: `SEND#${clientMessageId}` };
+      const now = new Date().toISOString();
+      try {
+        await client.send(new PutCommand({
+          TableName: table,
+          Item: { ...key, entityType: "WORKSPACE_SEND_REQUEST", workspaceId, chatId: String(chatId).replace(/^\\+/, ""), payloadHash, status: "processing", attempts: 1, createdAt: now, updatedAt: now },
+          ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
+        }));
+        return { state: "claimed", ref: { workspaceId, chatId, clientMessageId } };
+      } catch (error) {
+        if (error.name !== "ConditionalCheckFailedException") throw error;
+      }
+      const existing = await client.send(new GetCommand({ TableName: table, Key: key, ConsistentRead: true }));
+      const request = existing.Item;
+      if (!request) { const error = new Error("Send request state could not be read; retry."); error.retryable = true; throw error; }
+      if (request.payloadHash !== payloadHash) { const error = new Error("This send ID was already used for a different message."); error.statusCode = 409; error.retryable = false; throw error; }
+      if (request.status === "completed") return { state: "completed", messageId: request.messageId, ref: { workspaceId, chatId, clientMessageId } };
+      if (request.status !== "failed") return { state: "pending", ref: { workspaceId, chatId, clientMessageId } };
+      try {
+        await client.send(new UpdateCommand({
+          TableName: table, Key: key,
+          UpdateExpression: "SET #status = :processing, attempts = if_not_exists(attempts, :zero) + :one, updatedAt = :now",
+          ConditionExpression: "#status = :failed AND payloadHash = :hash",
+          ExpressionAttributeNames: { "#status": "status" },
+          ExpressionAttributeValues: { ":processing": "processing", ":failed": "failed", ":hash": payloadHash, ":zero": 0, ":one": 1, ":now": now }
+        }));
+        return { state: "claimed", ref: { workspaceId, chatId, clientMessageId } };
+      } catch (error) {
+        if (error.name !== "ConditionalCheckFailedException") throw error;
+        return { state: "pending", ref: { workspaceId, chatId, clientMessageId } };
+      }
+    },
+    async completeSendRequest(ref, messageId) {
+      if (!ref || typeof ref.workspaceId !== "string" || typeof ref.chatId !== "string" || typeof ref.clientMessageId !== "string") throw new Error("A valid workspace send reference is required.");
+      const key = { ...workspaceChatKey(ref.workspaceId, ref.chatId), SK: `SEND#${ref.clientMessageId}` };
+      await client.send(new UpdateCommand({
+        TableName: table, Key: key,
+        UpdateExpression: "SET #status = :completed, messageId = :messageId, updatedAt = :now",
+        ConditionExpression: "#status = :processing",
+        ExpressionAttributeNames: { "#status": "status" },
+        ExpressionAttributeValues: { ":completed": "completed", ":processing": "processing", ":messageId": messageId, ":now": new Date().toISOString() }
+      }));
+    },
+    async markSendRequestFailed(ref, error) {
+      if (!error?.definitive) return;
+      if (!ref || typeof ref.workspaceId !== "string" || typeof ref.chatId !== "string" || typeof ref.clientMessageId !== "string") throw new Error("A valid workspace send reference is required.");
+      const key = { ...workspaceChatKey(ref.workspaceId, ref.chatId), SK: `SEND#${ref.clientMessageId}` };
+      await client.send(new UpdateCommand({
+        TableName: table, Key: key,
+        UpdateExpression: "SET #status = :failed, #error = :error, updatedAt = :now",
+        ConditionExpression: "#status = :processing",
+        ExpressionAttributeNames: { "#status": "status", "#error": "error" },
+        ExpressionAttributeValues: { ":failed": "failed", ":processing": "processing", ":error": String(error.message || "Message could not be sent.").slice(0, 300), ":now": new Date().toISOString() }
+      }));
+    },
     async updateMessageStatus(workspaceId, chatId, messageId, nextStatus) {
       const message = await this.getMessage(workspaceId, chatId, messageId);
       if (!message) return false;
