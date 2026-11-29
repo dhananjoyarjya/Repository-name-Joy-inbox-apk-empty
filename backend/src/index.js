@@ -50,6 +50,7 @@ const {
   deleteContact: deleteDynamoContact,
   listOwnerItems: listDynamoOwnerItems,
   upsertChatIndex: upsertDynamoChatIndex,
+  getChatIndex: getDynamoChatIndex,
   deleteChatIndex: deleteDynamoChatIndex,
   saveQuickReply: saveDynamoQuickReply,
   deleteQuickReply: deleteDynamoQuickReply
@@ -659,14 +660,15 @@ function decodeMessageCursor(value, chatId) {
 }
 
 async function getChats(event) {
-  await authenticateOwner(event);
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid;
   const params = event.queryStringParameters || {};
   const limit = params.limit === undefined ? 50 : Number(params.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
     return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
   }
-  const nextKey = decodeOwnerCursor(params.cursor, OWNER_UID, "CHAT#");
-  const page = await listDynamoOwnerItems(OWNER_UID, "CHAT#", { limit, nextKey });
+  const nextKey = decodeOwnerCursor(params.cursor, ownerId, "CHAT#");
+  const page = await listDynamoOwnerItems(ownerId, "CHAT#", { limit, nextKey });
   return jsonResponse(event, 200, {
     chats: page.items.map(({ PK, SK, entityType, ...chat }) => chat)
       .sort((a, b) => String(b.lastMessageAt || "").localeCompare(String(a.lastMessageAt || ""))),
@@ -675,7 +677,8 @@ async function getChats(event) {
 }
 
 async function getMessages(event) {
-  await authenticateOwner(event);
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid;
   const params = event.queryStringParameters || {};
   const chatId = normalizePhoneNumber(params.chatId);
   if (typeof params.chatId !== "string" || !/^\+?\d{6,20}$/.test(params.chatId) || !chatId) {
@@ -685,6 +688,8 @@ async function getMessages(event) {
   if (!Number.isInteger(requestedLimit) || requestedLimit < 1 || requestedLimit > 100) {
     return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
   }
+  const chatIndex = await getDynamoChatIndex(ownerId, chatId);
+  if (!chatIndex) return jsonResponse(event, 404, { error: "Conversation was not found." });
   const chat = await getDynamoChat(chatId);
   if (!chat) return jsonResponse(event, 404, { error: "Conversation was not found." });
   const nextKey = decodeMessageCursor(params.cursor, chatId);
