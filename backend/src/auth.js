@@ -5,7 +5,12 @@ let verifier;
 
 function getVerifier() {
   const userPoolId = process.env.COGNITO_USER_POOL_ID;
-  const clientId = process.env.COGNITO_APP_CLIENT_ID;
+  // Accept the documented variable and the earlier APP_CLIENT_ID spelling
+  // so existing Lambda configuration does not break during migration.
+  const clientId =
+    process.env.COGNITO_CLIENT_ID ||
+    process.env.COGNITO_APP_CLIENT_ID;
+
   if (!userPoolId || !clientId) {
     const error = new Error("Cognito user pool and app client are not configured.");
     error.statusCode = 503;
