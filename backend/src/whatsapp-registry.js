@@ -28,7 +28,7 @@ function getTableName() {
 }
 
 function normalizePhoneNumberId(phoneNumberId) {
-  if (typeof phoneNumberId !== "string" || !/^\\d{5,32}$/.test(phoneNumberId)) {
+  if (typeof phoneNumberId !== "string" || !/^\d{5,32}$/.test(phoneNumberId)) {
     throw new Error("A valid Meta phone_number_id is required.");
   }
   return phoneNumberId;
@@ -52,7 +52,7 @@ function buildWhatsAppNumberRecord({ phoneNumberId, workspaceId, businessAccount
   const key = whatsappNumberKey(phoneNumberId);
   const workspace = normalizeWorkspaceId(workspaceId);
   if (businessAccountId !== undefined &&
-      (typeof businessAccountId !== "string" || !/^\\d{5,32}$/.test(businessAccountId))) {
+      (typeof businessAccountId !== "string" || !/^\d{5,32}$/.test(businessAccountId))) {
     throw new Error("A valid Meta business_account_id is required.");
   }
   if (!["active", "disabled", "pending"].includes(status)) {
