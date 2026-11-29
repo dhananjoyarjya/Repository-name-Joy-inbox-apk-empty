@@ -68,7 +68,7 @@ import {
   deleteWhatsAppMessages,
   updateWhatsAppMessageState,
   validateWhatsAppAttachment,
-  getWhatsAppConnectionStatus,
+  getWhatsAppConnectionStatus,\n  getCustomerSubscription,\n  type CustomerSubscription,
   getGreetingSettings,
   saveGreetingSettings,
 } from "../services/whatsapp";
@@ -231,7 +231,7 @@ export default function Dashboard() {
   );
   const [notificationsBusy, setNotificationsBusy] = useState(false);
   const [notificationError, setNotificationError] = useState("");
-  const [connectionStatus, setConnectionStatus] = useState<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>> | null>(null);
+  const [subscription, setSubscription] = useState<CustomerSubscription | null>(null);\n  const [connectionStatus, setConnectionStatus] = useState<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>> | null>(null);
   const [checkingConnection, setCheckingConnection] = useState(false);
   const [connectionError, setConnectionError] = useState("");
   const [greetingEnabled, setGreetingEnabled] = useState(false);
@@ -318,6 +318,21 @@ export default function Dashboard() {
       history.scrollHeight - history.clientHeight - history.scrollTop <= 80;
     if (nearBottomRef.current) setNewMessageCount(0);
   }
+
+  useEffect(() => {
+    let current = true;
+    if (!user) {
+      setSubscription(null);
+      return;
+    }
+    void getCustomerSubscription()
+      .then((value) => { if (current) setSubscription(value); })
+      .catch((subscriptionError: unknown) => {
+        console.error("Customer subscription status could not be loaded:", subscriptionError);
+        if (current) setSubscription(null);
+      });
+    return () => { current = false; };
+  }, [user?.uid]);
 
   useEffect(() => () => {
     uploadController.current?.abort();
@@ -1826,6 +1841,23 @@ export default function Dashboard() {
               <i /> {listError ? "Offline" : loadingChats ? "Connecting" : "Live updates"}
             </span>
           </header>
+
+          {subscription && (
+            <div role="status" style={{
+              margin: "12px 16px 0", padding: "12px 14px", borderRadius: 12,
+              border: "1px solid var(--border, #e5e7eb)",
+              background: subscription.status === "expired" ? "rgba(220, 38, 38, 0.08)" : "rgba(16, 185, 129, 0.08)",
+              color: "inherit", fontSize: 13, lineHeight: 1.45
+            }}>
+              <strong>{subscription.status === "trialing" ? "Free trial active" :
+                subscription.status === "expired" ? "Free trial ended" :
+                subscription.status === "active" ? "Subscription active" : `Subscription: ${subscription.status}`}</strong>
+              {subscription.status === "trialing" && (
+                <div>{Math.ceil(subscription.remainingSeconds / 86400)} day(s) remaining · Ends {subscription.trialEndsAt ? new Date(subscription.trialEndsAt).toLocaleString() : "soon"}</div>
+              )}
+              {subscription.status === "expired" && <div>Choose a plan to restore WhatsApp message sending.</div>}
+            </div>
+          )}
 
           {selectedChatIds.size > 0 && (
             <div className="chat-selection-toolbar" aria-live="polite">
