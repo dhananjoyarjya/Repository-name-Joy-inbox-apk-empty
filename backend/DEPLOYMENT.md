@@ -12,7 +12,7 @@ The GitHub Actions workflow `.github/workflows/build-lambda-deployment.yml` buil
 4. Download the artifact named `joy-inbox-lambda-<commit-sha>`.
 5. In AWS Lambda, open the `joy-inbox-api` function and upload that ZIP under **Code > Upload from > .zip file**.
 
-The ZIP root must contain `index.js`, `src/`, and `node_modules/` (not an extra enclosing `backend/` directory).
+The ZIP root must contain `index.js`, `src/`, and `node_modules/` (not an extra enclosing `backend/` directory). The build installs the AWS SDK Cognito Identity Provider client used by the post-confirmation trigger.
 
 ## Lambda settings
 
@@ -21,6 +21,10 @@ The ZIP root must contain `index.js`, `src/`, and `node_modules/` (not an extra 
 - Architecture: x86_64 is supported by this package.
 
 Do not upload the old root-level `joy-inbox-lambda.zip` unless its contents have been independently verified against the latest source.
+
+## Cognito post-confirmation trigger
+
+Configure the Lambda handler `cognito-trigger.handler` as the User Pool **Post confirmation** trigger. The trigger assigns confirmed self-signups to `JoyInboxCustomers` (without changing members of `JoyInboxOwners`) and provisions their workspace. The Lambda execution role needs `cognito-idp:AdminListGroupsForUser` and `cognito-idp:AdminAddUserToGroup` on the user pool, plus the existing DynamoDB transaction/read permissions for the workspace table. The event-provided User Pool ID is used; optionally set `COGNITO_CUSTOMER_GROUP=JoyInboxCustomers`.
 
 ## Important configuration note
 
