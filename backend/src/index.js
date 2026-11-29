@@ -27,7 +27,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { getWorkspaceForUser } = require("./workspaces");
+const { getWorkspaceForUser, getSubscriptionStatus, isSubscriptionEntitled } = require("./workspaces");
 const { getWhatsAppNumber, listWhatsAppNumbersForWorkspace } = require("./whatsapp-registry");
 const { getWhatsAppCredentials } = require("./secrets");
 const { createWorkspaceChatStore } = require("./workspace-chat-store");
@@ -905,6 +905,14 @@ async function sendCustomerMessage(event) {
     return jsonResponse(event, 400, { error: "Valid phoneNumberId, recipient, text and clientMessageId are required." });
   }
 
+  if (!isSubscriptionEntitled(workspace.subscription)) {
+    return jsonResponse(event, 402, {
+      error: "Your free trial has ended. Choose a plan to continue sending WhatsApp messages.",
+      code: "SUBSCRIPTION_REQUIRED",
+      subscriptionStatus: getSubscriptionStatus(workspace.subscription)
+    });
+  }
+
   const number = await getWhatsAppNumber(body.phoneNumberId);
   if (!number || number.workspaceId !== workspace.workspaceId) {
     return jsonResponse(event, 404, { error: "WhatsApp number is not connected to this workspace." });
@@ -959,9 +967,10 @@ async function getMyWorkspace(event) {
   if (!workspace) {
     return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
   }
+  const subscriptionStatus = getSubscriptionStatus(workspace.subscription);
   const whatsappNumbers = await listWhatsAppNumbersForWorkspace(workspace.workspaceId);
   return jsonResponse(event, 200, {
-    workspace,
+    workspace: { ...workspace, subscriptionStatus },
     whatsappNumbers: whatsappNumbers.map(({ phoneNumberId, businessAccountId, status }) => ({
       phoneNumberId,
       ...(businessAccountId ? { businessAccountId } : {}),
