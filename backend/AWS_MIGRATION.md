@@ -42,5 +42,11 @@ Webhook compatibility boundary:
 - Tenant webhook messages currently retain WhatsApp media IDs/metadata only. Per-tenant Secrets Manager token retrieval, media download to private S3, per-tenant outbound sends, greetings, push notifications, and the owner dashboard's tenant-aware view are not yet integrated.
 - Existing owner-only chat APIs remain on the owner partition. Do not treat the customer read APIs as a complete multi-tenant product release until the frontend is wired to them and the remaining tenant features are completed.
 
+## Tenant WhatsApp credential foundation (development branch)
+
+`src/secrets.js` now reads per-number credentials from the Secrets Manager ARN stored in the WhatsApp number registry. The expected secret value is JSON with `accessToken` and `phoneNumberId` fields; the phone number ID must match the registry record. Secret values are never returned by an API response. `src/whatsapp.js` accepts an explicit credentials object for text, media, and connection checks while retaining the legacy environment-variable path for the owner integration.
+
+This is a credential-loading foundation, not a completed customer send flow. Customer-authorized outbound routing, registry lookup by workspace, tenant-aware media upload/download, S3 key isolation, and owner dashboard integration remain pending. Before enabling it in Lambda, grant the execution role `secretsmanager:GetSecretValue` only for the intended Joy Inbox secret ARN pattern and verify the secret JSON shape in a non-production environment.
+
 ## Deployment prerequisites
 The Lambda execution role must have least-privilege `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`, and `TransactWriteItems` access to the configured table. The table must have string `PK` and `SK` keys. No AWS account resources are changed by this source-code commit.
