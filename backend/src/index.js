@@ -28,7 +28,7 @@ const {
 } = require("./media");
 const { OWNER_UID } = require("./owner");
 const { getWorkspaceForUser } = require("./workspaces");
-const { getWhatsAppNumber } = require("./whatsapp-registry");
+const { getWhatsAppNumber, listWhatsAppNumbersForWorkspace } = require("./whatsapp-registry");
 const { getWhatsAppCredentials } = require("./secrets");
 const { createWorkspaceChatStore } = require("./workspace-chat-store");
 const { getDocumentClient: getWorkspaceDocumentClient } = require("./dynamodb");
@@ -959,7 +959,15 @@ async function getMyWorkspace(event) {
   if (!workspace) {
     return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
   }
-  return jsonResponse(event, 200, { workspace });
+  const whatsappNumbers = await listWhatsAppNumbersForWorkspace(workspace.workspaceId);
+  return jsonResponse(event, 200, {
+    workspace,
+    whatsappNumbers: whatsappNumbers.map(({ phoneNumberId, businessAccountId, status }) => ({
+      phoneNumberId,
+      ...(businessAccountId ? { businessAccountId } : {}),
+      status
+    }))
+  });
 }
 
 async function getConnectionStatus(event) {
