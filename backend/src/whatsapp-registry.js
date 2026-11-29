@@ -4,7 +4,9 @@ const {
 const {
   DynamoDBDocumentClient,
   GetCommand,
-  PutCommand
+  PutCommand,
+  QueryCommand,
+  TransactWriteCommand
 } = require("@aws-sdk/lib-dynamodb");
 
 let documentClient;
@@ -46,6 +48,29 @@ function whatsappNumberKey(phoneNumberId) {
     PK: `WHATSAPP_NUMBER#${normalizePhoneNumberId(phoneNumberId)}`,
     SK: "PROFILE"
   };
+}
+
+function workspaceWhatsAppIndexKey(workspaceId, phoneNumberId) {
+  return {
+    PK: `WORKSPACE#${normalizeWorkspaceId(workspaceId)}#WHATSAPP_NUMBERS`,
+    SK: `NUMBER#${normalizePhoneNumberId(phoneNumberId)}`
+  };
+}
+
+async function listWhatsAppNumbersForWorkspace(workspaceId) {
+  const result = await getDocumentClient().send(new QueryCommand({
+    TableName: getTableName(),
+    KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+    ExpressionAttributeValues: {
+      ":pk": `WORKSPACE#${normalizeWorkspaceId(workspaceId)}#WHATSAPP_NUMBERS`,
+      ":prefix": "NUMBER#"
+    },
+    ScanIndexForward: true,
+    Limit: 100
+  }));
+  return (result.Items || [])
+    .filter(item => item.entityType === "WHATSAPP_NUMBER_INDEX" && item.status === "active")
+    .map(({ PK, SK, entityType, ...item }) => item);
 }
 
 function buildWhatsAppNumberRecord({ phoneNumberId, workspaceId, businessAccountId, status = "active", credentialSecretArn }) {
@@ -93,10 +118,33 @@ async function getWhatsAppNumber(phoneNumberId) {
 
 async function registerWhatsAppNumber(input) {
   const item = buildWhatsAppNumberRecord(input);
-  await getDocumentClient().send(new PutCommand({
-    TableName: getTableName(),
-    Item: item,
-    ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
+  const index = {
+    ...workspaceWhatsAppIndexKey(item.workspaceId, item.phoneNumberId),
+    entityType: "WHATSAPP_NUMBER_INDEX",
+    phoneNumberId: item.phoneNumberId,
+    workspaceId: item.workspaceId,
+    status: item.status,
+    ...(item.businessAccountId ? { businessAccountId: item.businessAccountId } : {}),
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt
+  };
+  await getDocumentClient().send(new TransactWriteCommand({
+    TransactItems: [
+      {
+        Put: {
+          TableName: getTableName(),
+          Item: item,
+          ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
+        }
+      },
+      {
+        Put: {
+          TableName: getTableName(),
+          Item: index,
+          ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)"
+        }
+      }
+    ]
   }));
   return item;
 }
@@ -105,7 +153,9 @@ module.exports = {
   normalizePhoneNumberId,
   normalizeWorkspaceId,
   whatsappNumberKey,
+  workspaceWhatsAppIndexKey,
   buildWhatsAppNumberRecord,
   getWhatsAppNumber,
+  listWhatsAppNumbersForWorkspace,
   registerWhatsAppNumber
 };
