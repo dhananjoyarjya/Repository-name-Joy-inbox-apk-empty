@@ -199,7 +199,7 @@ async function downloadWhatsAppMedia(mediaId, chatId, messageId, filename) {
 async function deleteMessageMedia(storagePath) {
   if (
     typeof storagePath !== "string" ||
-    !/^messages\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)
+    !/^(?:messages|workspaces\/[a-f0-9]{32}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)
   ) {
     return;
   }
@@ -212,7 +212,7 @@ async function deleteMessageMedia(storagePath) {
 async function getSignedMediaUrl(storagePath) {
   if (
     typeof storagePath !== "string" ||
-    !/^messages\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)
+    !/^(?:messages|workspaces\/[a-f0-9]{32}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)
   ) {
     throw new Error("Media reference is invalid.");
   }
