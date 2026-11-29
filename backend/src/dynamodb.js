@@ -448,6 +448,27 @@ async function upsertContact(ownerId, phone, contactName) {
   }));
 }
 
+async function saveQuickReply(ownerId, reply) {
+  const id = reply.id || require("crypto").randomUUID();
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("A valid Quick Reply ID is required.");
+  const key = ownerKey(ownerId, `QUICK_REPLY#${id}`);
+  const now = new Date().toISOString();
+  const item = {
+    ...key, entityType: "QUICK_REPLY", id,
+    title: reply.title, shortcut: reply.shortcut, message: reply.message,
+    createdAt: reply.createdAt || now, updatedAt: now
+  };
+  await getDocumentClient().send(new PutCommand({ TableName: getTableName(), Item: item }));
+  return item;
+}
+
+async function deleteQuickReply(ownerId, id) {
+  if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("A valid Quick Reply ID is required.");
+  await getDocumentClient().send(new DeleteCommand({
+    TableName: getTableName(), Key: ownerKey(ownerId, `QUICK_REPLY#${id}`)
+  }));
+}
+
 async function getGreetingSettings(ownerId) {
   const result = await getDocumentClient().send(new GetCommand({
     TableName: getTableName(),
@@ -626,6 +647,8 @@ module.exports = {
   updateMessageStatus,
   upsertContact,
   listOwnerItems,
+  saveQuickReply,
+  deleteQuickReply,
   getGreetingSettings,
   saveGreetingSettings,
   claimGreeting,
