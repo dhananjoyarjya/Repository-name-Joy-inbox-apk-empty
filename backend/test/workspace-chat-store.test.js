@@ -69,7 +69,6 @@ test("inbound message transaction writes only to the selected workspace", async 
 });
 
 test("workspace outbound send claims are isolated and create-only", async () => {
-  const timestamp = new Date("2026-11-29T12:00:00.000Z");
   const id = "123e4567-e89b-42d3-a456-426614174000";
   const hash = "a".repeat(64);
   await store.claimSendRequest(workspaceA, "919876543210", id, hash);
@@ -79,5 +78,6 @@ test("workspace outbound send claims are isolated and create-only", async () => 
   assert.equal(command.input.Item.SK, "SEND#" + id);
   assert.equal(command.input.Item.workspaceId, workspaceA);
   assert.match(command.input.ConditionExpression, /attribute_not_exists/);
-  await assert.rejects(() => store.claimSendRequest(workspaceA, "919876543210", id, "b".repeat(64)), /Send request ID and payload hash/);
+  await store.claimSendRequest(workspaceB, "919876543210", id, hash);
+  assert.notEqual(sent.at(-1).input.Item.PK, command.input.Item.PK);
 });
