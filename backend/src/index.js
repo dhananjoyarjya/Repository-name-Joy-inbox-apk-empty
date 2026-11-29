@@ -419,6 +419,7 @@ async function deleteChats(event) {
     try {
       const deletedAt = await markChatDeleted(chatId, OWNER_UID);
       await finishChatDeletion(chatId, deletedAt, OWNER_UID);
+      await deleteDynamoChatIndex(OWNER_UID, chatId);
       deletedChatIds.push(chatId);
     } catch (error) {
       console.error(`Chat deletion failed for ${chatId}:`, error);
@@ -584,11 +585,14 @@ async function sendMediaMessage(event) {
     mediaSize: stored.size,
     mediaFilename: filename
   }, { createOnly: true });
-  await updateDynamoChat(chatId, {
+  const updatedChat = await updateDynamoChat(chatId, {
     customerPhone: chatId,
     lastMessage: preview,
     lastMessageAt: timestamp.toISOString(),
     lastMessageDirection: "outgoing"
+  });
+  await upsertDynamoChatIndex(OWNER_UID, chatId, updatedChat || {
+    customerPhone: chatId, lastMessage: preview, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing"
   });
   await completeSendRequest(claim.ref, result.messageId);
   logLatency("dynamodb_send_persistence_ms", persistenceStartedAt, { media: true });
@@ -652,6 +656,22 @@ function decodeMessageCursor(value, chatId) {
     error.statusCode = 400;
     throw error;
   }
+}
+
+async function getChats(event) {
+  await authenticateOwner(event);
+  const params = event.queryStringParameters || {};
+  const limit = params.limit === undefined ? 50 : Number(params.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
+  }
+  const nextKey = decodeOwnerCursor(params.cursor, OWNER_UID, "CHAT#");
+  const page = await listDynamoOwnerItems(OWNER_UID, "CHAT#", { limit, nextKey });
+  return jsonResponse(event, 200, {
+    chats: page.items.map(({ PK, SK, entityType, ...chat }) => chat)
+      .sort((a, b) => String(b.lastMessageAt || "").localeCompare(String(a.lastMessageAt || ""))),
+    nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
+  });
 }
 
 async function getMessages(event) {
@@ -1046,6 +1066,11 @@ exports.handler = async (event) => {
       console.error("Delete contact failed:", error);
       return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Contact could not be deleted." });
     }
+  }
+
+  if (method === "GET" && path.endsWith("/chats")) {
+    try { return await getChats(event); }
+    catch (error) { console.error("Load chats failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Chats could not be loaded." }); }
   }
 
   if (method === "GET" && path.endsWith("/messages")) {
