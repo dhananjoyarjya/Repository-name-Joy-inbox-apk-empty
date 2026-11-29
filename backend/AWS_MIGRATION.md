@@ -28,5 +28,19 @@ The inbound WhatsApp webhook now writes incoming message records, chat metadata/
 ## Customer workspace provisioning foundation
 `src/workspaces.js` implements deterministic, idempotent workspace and membership records in the existing `JoyInboxMessages` table. It exports a Cognito Post Confirmation handler for `PostConfirmation_ConfirmSignUp`; attach it as the User Pool Post confirmation trigger only after the Lambda execution role has DynamoDB `GetItem`, `TransactWriteItems`, and `PutItem` permissions. The trigger creates one `WORKSPACE#<id>/PROFILE` record and one `USER#<sub>/WORKSPACE#<id>` membership record per confirmed customer. This is a provisioning foundation only: the `GET /me/workspace` endpoint resolves only the authenticated customer's own membership/profile. Other customer-facing API routes must still enforce workspace membership on every request, and Cognito customers must be assigned to `JoyInboxCustomers` through a trusted admin-controlled process before the API will authorize them. `src/cognito-trigger.js` is the Lambda handler entry point to attach to the Cognito Post confirmation trigger.
 
+## Workspace isolation integration (development branch)
+
+The development branch `workspace-isolation-integration` now connects the existing workspace data foundation to:
+- Workspace-partitioned inbound message and chat-index writes for WhatsApp numbers registered in `WHATSAPP_NUMBER#<phone_number_id>/PROFILE`.
+- Workspace-scoped delivery-status updates.
+- Authenticated customer read APIs: `GET /customer/chats` and `GET /customer/messages?chatId=<phone>`. Both require a valid Cognito customer role and a provisioned active workspace; message reads first verify that the chat exists in that same workspace.
+- Pagination cursors are validated against the expected workspace partition key and item prefix.
+
+Webhook compatibility boundary:
+- Events with a Meta `metadata.phone_number_id` must resolve to an active registry record. Unknown or disabled numbers fail closed and are not written to the legacy owner-wide chat partition.
+- Older webhook payloads without a phone-number ID continue through the legacy owner path for compatibility.
+- Tenant webhook messages currently retain WhatsApp media IDs/metadata only. Per-tenant Secrets Manager token retrieval, media download to private S3, per-tenant outbound sends, greetings, push notifications, and the owner dashboard's tenant-aware view are not yet integrated.
+- Existing owner-only chat APIs remain on the owner partition. Do not treat the customer read APIs as a complete multi-tenant product release until the frontend is wired to them and the remaining tenant features are completed.
+
 ## Deployment prerequisites
 The Lambda execution role must have least-privilege `dynamodb:GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, `Query`, and `TransactWriteItems` access to the configured table. The table must have string `PK` and `SK` keys. No AWS account resources are changed by this source-code commit.
