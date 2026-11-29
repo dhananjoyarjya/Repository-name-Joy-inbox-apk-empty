@@ -648,7 +648,7 @@ async function getMessages(event) {
   await authenticateOwner(event);
   const params = event.queryStringParameters || {};
   const chatId = normalizePhoneNumber(params.chatId);
-  if (typeof params.chatId !== "string" || !/^\\+?\\d{6,20}$/.test(params.chatId) || !chatId) {
+  if (typeof params.chatId !== "string" || !/^\+?\d{6,20}$/.test(params.chatId) || !chatId) {
     return jsonResponse(event, 400, { error: "A valid chatId is required." });
   }
   const requestedLimit = params.limit === undefined ? 50 : Number(params.limit);
