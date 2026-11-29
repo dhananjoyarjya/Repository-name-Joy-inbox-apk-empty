@@ -44,6 +44,21 @@ function createTrialSubscription(now = new Date()) {
   };
 }
 
+function getSubscriptionStatus(subscription, now = new Date()) {
+  if (!subscription || typeof subscription !== "object") return "inactive";
+  if (subscription.status === "active" || subscription.status === "past_due" || subscription.status === "canceled") {
+    return subscription.status;
+  }
+  if (subscription.status !== "trialing" || typeof subscription.trialEndsAt !== "string") return "inactive";
+  const end = Date.parse(subscription.trialEndsAt);
+  if (!Number.isFinite(end)) return "inactive";
+  return now.getTime() < end ? "trialing" : "expired";
+}
+
+function isSubscriptionEntitled(subscription, now = new Date()) {
+  return ["trialing", "active"].includes(getSubscriptionStatus(subscription, now));
+}
+
 function workspaceIdForUser(sub) {
   const normalized = normalizeUserSub(sub);
   return crypto.createHash("sha256").update(`joy-inbox-customer:${normalized}`).digest("hex").slice(0, 32);
@@ -82,7 +97,8 @@ async function getWorkspaceForUser(sub) {
     workspaceId,
     role: result.Item.role,
     status: workspace.status,
-    email: workspace.ownerEmail
+    email: workspace.ownerEmail,
+    subscription: workspace.subscription || null
   };
 }
 
@@ -153,6 +169,8 @@ module.exports = {
   normalizeUserSub,
   workspaceIdForUser,
   createTrialSubscription,
+  getSubscriptionStatus,
+  isSubscriptionEntitled,
   workspaceKey,
   membershipKey,
   getWorkspaceForUser,
