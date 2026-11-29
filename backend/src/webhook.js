@@ -7,7 +7,8 @@ const {
   claimGreeting,
   updateGreeting,
   putMessage,
-  updateChat
+  updateChat,
+  upsertChatIndex
 } = require("./dynamodb");
 const { verifyMetaSignature, getRawBody } = require("./security");
 const { normalizePhoneNumber, sendWhatsAppText } = require("./whatsapp");
@@ -95,6 +96,20 @@ async function saveIncomingMessage(message, contactName) {
     lastMessage: text
   });
   if (!created) return false;
+
+  try {
+    await upsertChatIndex(OWNER_UID, phone, {
+      customerPhone: phone,
+      customerName: contactName || phone,
+      lastMessage: text,
+      lastMessageAt: timestamp.toISOString(),
+      lastMessageDirection: "incoming",
+      unreadCount: 1
+    });
+  } catch (error) {
+    console.error("WhatsApp chat index sync failed:", error);
+    throw error;
+  }
 
   try {
     await upsertContact(OWNER_UID, phone, contactName);
