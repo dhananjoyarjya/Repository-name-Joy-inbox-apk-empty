@@ -5,6 +5,14 @@ const API_URL = import.meta.env.VITE_API_BASE_URL;
 const MESSAGE_PAGE_SIZE = 50;
 const CHAT_PAGE_SIZE = 50;
 
+function timestampValue(value: unknown): number {
+  if (value && typeof value === "object" && "toDate" in value && typeof (value as { toDate?: unknown }).toDate === "function") {
+    return (value as { toDate: () => Date }).toDate().getTime();
+  }
+  const time = new Date((value || 0) as string | number | Date).getTime();
+  return Number.isFinite(time) ? time : 0;
+}
+
 async function requestAws<T>(path: string): Promise<T> {
   if (!API_URL) throw new Error("AWS API URL is not configured.");
   const user = auth.currentUser;
@@ -46,7 +54,7 @@ export async function getWhatsAppMessage(chatId: string, messageId: string): Pro
 export function listenToChats(callback: (chats: Chat[], cursor: string | null, hasOlder: boolean) => void, onError?: (error: Error) => void): () => void {
   return listen(async () => {
     const result = await requestAws<{ chats: Chat[]; nextCursor: string | null }>("/chats?limit=" + CHAT_PAGE_SIZE);
-    return { ...result, chats: [...result.chats].sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()) };
+    return { ...result, chats: [...result.chats].sort((a, b) => timestampValue(b.lastMessageAt) - timestampValue(a.lastMessageAt)) };
   }, (page) => callback(page.chats, page.nextCursor, Boolean(page.nextCursor)), onError);
 }
 
@@ -68,7 +76,7 @@ export function listenToPinnedMessages(chatId: string, callback: (messages: Chat
   return listen(async () => {
     const query = new URLSearchParams({ chatId, limit: "100", order: "desc" });
     const page = await requestAws<{ messages: ChatMessage[] }>("/messages?" + query.toString());
-    return page.messages.filter((message) => message.pinned).sort((a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime());
+    return page.messages.filter((message) => message.pinned).sort((a, b) => timestampValue(a.timestamp) - timestampValue(b.timestamp));
   }, callback, onError);
 }
 
