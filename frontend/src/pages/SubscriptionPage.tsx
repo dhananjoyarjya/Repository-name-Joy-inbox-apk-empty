@@ -70,7 +70,7 @@ export default function SubscriptionPage() {
                     <li>{plan.trialMessageQuota.toLocaleString("en-IN")} trial messages</li>
                     <li>{plan.agentLimit} team agent{plan.agentLimit === 1 ? "" : "s"}</li>
                     <li>{formatStorage(plan.storageBytes)} storage</li>
-                    <li>{plan.retentionDays / 30} months retention</li>
+                    <li>{Math.round(plan.retentionDays / 30)} months retention</li>
                   </ul>
                 </button>
               ))}
