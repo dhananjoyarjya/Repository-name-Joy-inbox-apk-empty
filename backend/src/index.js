@@ -29,6 +29,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
+const { getSubscriptionOverview, startTrial, reserveOutboundMessage } = require("./subscription");
 const { listChats, listMessages, getChat, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById, getSetting, saveSetting, listNamedRecords, getNamedRecord, saveNamedRecord, deleteNamedRecord } = require("./awsRepository");
 const {
   getDeviceId,
@@ -371,11 +372,20 @@ async function sendMessage(event) {
     return jsonResponse(event, 202, { success: true, pending: true, clientMessageId });
   }
 
+  let quotaReservation = null;
+  try {
+    if (owner.subscriptionEnforced) quotaReservation = await reserveOutboundMessage(ownerId);
+  } catch (error) {
+    await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Subscription quota check failed.").slice(0, 300) });
+    throw error;
+  }
+
   let result;
   try {
     result = await sendWhatsAppText(to, messageText, replyContext?.contextMessageId);
   } catch (error) {
     if (error?.definitive) {
+      if (quotaReservation) await quotaReservation.release().catch((releaseError) => console.error("Message quota refund failed:", releaseError));
       await updateSendRequest(ownerId, chatId, clientMessageId, {
         status: "failed",
         error: String(error.message || "Message could not be sent.").slice(0, 300)
@@ -542,6 +552,14 @@ async function sendMediaMessage(event) {
   const claim = await claimAwsSendRequest(ownerId, chatId, clientMessageId, payloadHash);
   if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId });
   if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId });
+  let quotaReservation = null;
+  try {
+    if (owner.subscriptionEnforced) quotaReservation = await reserveOutboundMessage(ownerId);
+  } catch (error) {
+    await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Subscription quota check failed.").slice(0, 300) });
+    throw error;
+  }
+
   let uploaded;
   let stored;
   let whatsappSendStarted = false;
@@ -554,6 +572,7 @@ async function sendMediaMessage(event) {
   } catch (error) {
     if (stored?.storagePath && (!whatsappSendStarted || error.definitive)) await deleteMessageMedia(stored.storagePath).catch((cleanupError) => console.error("Failed to remove unsent S3 media object:", cleanupError));
     if (!whatsappSendStarted) { error.definitive = true; error.retryable = false; }
+    if (quotaReservation && (!whatsappSendStarted || error?.definitive)) await quotaReservation.release().catch((releaseError) => console.error("Media quota refund failed:", releaseError));
     if (error?.definitive) await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Media could not be sent.").slice(0, 300) });
     throw error;
   }
@@ -743,11 +762,21 @@ async function sendTemplateMessage(event) {
   const claim = await claimAwsSendRequest(ownerId, chatId, clientMessageId, payloadHash);
   if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId });
   if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId });
+  let quotaReservation = null;
+  try {
+    if (owner.subscriptionEnforced) quotaReservation = await reserveOutboundMessage(ownerId);
+  } catch (error) {
+    await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Subscription quota check failed.").slice(0, 300) });
+    throw error;
+  }
   let result;
   try {
     result = await sendWhatsAppTemplate(to, name, language, components);
   } catch (error) {
-    if (error?.definitive) await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Template could not be sent.").slice(0, 300) });
+    if (error?.definitive) {
+      if (quotaReservation) await quotaReservation.release().catch((releaseError) => console.error("Template quota refund failed:", releaseError));
+      await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Template could not be sent.").slice(0, 300) });
+    }
     throw error;
   }
   const timestamp = new Date();
@@ -843,6 +872,25 @@ async function deleteChatNote(event) {
   if (!note || note.chatId !== validateChatId(body.chatId)) return jsonResponse(event, 404, { error: "Note was not found." });
   await deleteNamedRecord(owner.uid || owner.sub, "NOTE", noteId);
   return jsonResponse(event, 200, { success: true });
+}
+
+
+async function getSubscriptionApi(event) {
+  const owner = await authenticateOwner(event);
+  if (!owner.subscriptionEnforced) {
+    return jsonResponse(event, 200, { plans: Object.values(require("./subscriptionPolicy").PLAN_CATALOG), subscription: null, eligibility: { trialAvailable: false, trialUsed: false }, legacyWorkspace: true });
+  }
+  const overview = await getSubscriptionOverview(owner.uid || owner.sub);
+  return jsonResponse(event, 200, overview);
+}
+
+async function startTrialApi(event) {
+  const owner = await authenticateOwner(event);
+  if (!owner.subscriptionEnforced) return jsonResponse(event, 409, { error: "The platform owner's legacy workspace is not eligible for a customer trial." });
+  const body = parseBody(event);
+  const planId = String(body?.planId || "").trim().toLowerCase();
+  const subscription = await startTrial(owner.uid || owner.sub, planId, { email: owner.email });
+  return jsonResponse(event, 201, { success: true, subscription });
 }
 
 async function getConnectionStatus(event) {
@@ -1122,6 +1170,16 @@ exports.handler = async (event) => {
   if (method === "DELETE" && path.endsWith("/notes")) {
     try { return await deleteChatNote(event); }
     catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Note could not be deleted." }); }
+  }
+
+  if (method === "GET" && path.endsWith("/subscription")) {
+    try { return await getSubscriptionApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Subscription could not be loaded.", code: error.code || "SUBSCRIPTION_ERROR" }); }
+  }
+
+  if (method === "POST" && path.endsWith("/subscription/trial")) {
+    try { return await startTrialApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Free trial could not be started.", code: error.code || "TRIAL_ERROR" }); }
   }
 
   if (method === "GET" && path.endsWith("/status")) {
