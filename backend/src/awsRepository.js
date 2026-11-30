@@ -139,7 +139,7 @@ async function deleteMessageById(ownerId, chatId, messageId) {
 }
 
 function namedRecordSortKey(kind, id) {
-  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG", "WORKFLOW", "TEAM_MEMBER"].includes(kind) || typeof id !== "string" || !/^[A-Za-z0-9._:+-]{1,180}$/.test(id)) throw new TypeError("A valid record ID is required.");
+  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG", "WORKFLOW", "TEAM_MEMBER", "WORKSPACE", "TRIAL", "SUBSCRIPTION", "USAGE", "WHATSAPP_CONNECTION"].includes(kind) || typeof id !== "string" || !/^[A-Za-z0-9._:+-]{1,180}$/.test(id)) throw new TypeError("A valid record ID is required.");
   return kind + "#" + id;
 }
 
@@ -184,4 +184,4 @@ async function removeChat(ownerId, chatId) {
   } while (cursor);
 }
 
-module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, getSetting, saveSetting, updateChatFields, deleteMessageById, listNamedRecords, getNamedRecord, saveNamedRecord, deleteNamedRecord, removeChat };
+module.exports = { ownerPartition, listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, getSetting, saveSetting, updateChatFields, deleteMessageById, listNamedRecords, getNamedRecord, saveNamedRecord, deleteNamedRecord, removeChat };
