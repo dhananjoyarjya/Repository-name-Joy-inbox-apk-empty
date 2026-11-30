@@ -203,9 +203,51 @@ async function checkWhatsAppConnection(credentials = {}) {
   };
 }
 
+
+async function sendWhatsAppTemplate(to, template, credentials = {}) {
+  const accessToken = credentials.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = credentials.phoneNumberId || process.env.PHONE_NUMBER_ID;
+  const recipient = normalizePhoneNumber(to);
+  if (!accessToken || !phoneNumberId) throw definitiveError("WhatsApp API credentials are missing.");
+  if (!recipient || !template || typeof template.name !== "string" ||
+      !/^[a-z0-9_]{1,512}$/.test(template.name) ||
+      typeof template.language !== "string" || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(template.language)) {
+    throw definitiveError("A valid WhatsApp template and recipient are required.");
+  }
+  const components = Array.isArray(template.components) ? template.components : [];
+  if (components.length > 10) throw definitiveError("Too many WhatsApp template components.");
+  const startedAt = Date.now();
+  let response;
+  try {
+    response = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${phoneNumberId}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: recipient,
+        type: "template",
+        template: { name: template.name, language: { code: template.language }, ...(components.length ? { components } : {}) }
+      })
+    });
+  } catch (error) {
+    logWhatsAppLatency(startedAt, "template", "network_error");
+    throw error;
+  }
+  const result = await readSendResponse(response, startedAt, "template", "WhatsApp template could not be sent.");
+  const messageId = result?.messages?.[0]?.id;
+  if (!messageId) {
+    const error = new Error("WhatsApp did not return a message ID.");
+    error.retryable = true;
+    throw error;
+  }
+  return { messageId, response: result };
+}
+
 module.exports = {
   normalizePhoneNumber,
   sendWhatsAppText,
   sendWhatsAppMedia,
+  sendWhatsAppTemplate,
   checkWhatsAppConnection
 };
