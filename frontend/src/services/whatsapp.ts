@@ -536,3 +536,31 @@ export async function getCustomerSubscription(): Promise<CustomerSubscription> {
   }
   return result as CustomerSubscription;
 }
+
+
+export async function getActiveCustomerWhatsAppTemplates(): Promise<{
+  phoneNumberId: string;
+  displayPhoneNumber: string | null;
+  templates: CustomerWhatsAppTemplate[];
+}> {
+  if (!API_URL) throw new Error("AWS API URL is not configured.");
+  const token = getAccessToken();
+  if (!token) throw new Error("Please sign in again.");
+  const workspaceResponse = await fetch(`${API_URL.replace(/\\/$/, "")}/me/workspace`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const workspace = await workspaceResponse.json().catch(() => ({})) as {
+    error?: string;
+    whatsappNumbers?: Array<{ phoneNumberId: string; status: string; displayPhoneNumber?: string | null }>;
+  };
+  if (!workspaceResponse.ok) throw new Error(workspace.error || "Your workspace could not be loaded.");
+  const active = (workspace.whatsappNumbers || []).find(
+    (number) => number.status === "active" && /^\\d{5,32}$/.test(number.phoneNumberId)
+  );
+  if (!active) throw new Error("Connect a WhatsApp Business number before loading templates.");
+  return {
+    phoneNumberId: active.phoneNumberId,
+    displayPhoneNumber: active.displayPhoneNumber || null,
+    templates: await getCustomerWhatsAppTemplates(active.phoneNumberId),
+  };
+}
