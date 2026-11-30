@@ -1,5 +1,8 @@
+"use strict";
+
 const { CognitoJwtVerifier } = require("aws-jwt-verify");
-const { getNamedRecord } = require("./awsRepository");
+const { getNamedRecord, saveNamedRecord } = require("./awsRepository");
+const { OWNER_SUB } = require("./owner");
 
 let verifier;
 
@@ -17,6 +20,7 @@ function getCognitoVerifier() {
       userPoolId,
       tokenUse: "id",
       clientId,
+      region
     });
   }
 
@@ -30,22 +34,63 @@ async function verifyCognitoIdToken(token) {
   return getCognitoVerifier().verify(token.trim());
 }
 
-async function assertCognitoOwner(claims) {
-  const ownerSub = process.env.COGNITO_OWNER_SUB;
-  if (!ownerSub) {
-    const error = new Error("COGNITO_OWNER_SUB is not configured.");
-    error.statusCode = 503;
-    throw error;
-  }
-  if (claims.sub === ownerSub) return { ...claims, uid: ownerSub, role: "owner" };
-  const member = await getNamedRecord(ownerSub, "TEAM_MEMBER", claims.sub);
+async function ensureCustomerWorkspace(claims) {
+  const tenantId = claims.sub;
+  const existing = await getNamedRecord(tenantId, "WORKSPACE", "profile");
+  if (existing) return existing;
+
   const email = String(claims.email || "").trim().toLowerCase();
-  if (!member || member.status !== "active" || !email || String(member.email || "").trim().toLowerCase() !== email) {
-    const error = new Error("You are not authorized.");
+  const workspace = {
+    tenantId,
+    ownerSub: tenantId,
+    name: String(claims.name || claims.preferred_username || email.split("@")[0] || "My workspace").slice(0, 100),
+    ownerEmail: email,
+    status: "active",
+    createdAt: new Date().toISOString(),
+    onboardingStatus: "subscription_required"
+  };
+  try {
+    await saveNamedRecord(tenantId, "WORKSPACE", "profile", workspace, { createOnly: true });
+  } catch (error) {
+    if (error.statusCode !== 409) throw error;
+  }
+  return (await getNamedRecord(tenantId, "WORKSPACE", "profile")) || workspace;
+}
+
+async function assertCognitoOwner(claims) {
+  const ownerSub = process.env.COGNITO_OWNER_SUB || OWNER_SUB;
+  if (claims.sub === ownerSub) {
+    return { ...claims, uid: ownerSub, tenantId: ownerSub, role: "owner", isPlatformOwner: true, subscriptionEnforced: false };
+  }
+
+  const member = await getNamedRecord(ownerSub, "TEAM_MEMBER", claims.sub);
+  if (member) {
+    const email = String(claims.email || "").trim().toLowerCase();
+    if (member.status !== "active" || !email || String(member.email || "").trim().toLowerCase() !== email) {
+      const error = new Error("This team membership is inactive or does not match the signed-in account.");
+      error.statusCode = 403;
+      throw error;
+    }
+    return { ...claims, uid: ownerSub, tenantId: ownerSub, role: member.role === "admin" ? "admin" : "agent", isPlatformOwner: false, subscriptionEnforced: false };
+  }
+
+  const email = String(claims.email || "").trim().toLowerCase();
+  const verified = claims.email_verified === true || claims.email_verified === "true";
+  if (!claims.sub || !email || !verified) {
+    const error = new Error("A verified email address is required to create a Joy Inbox workspace.");
     error.statusCode = 403;
     throw error;
   }
-  return { ...claims, uid: ownerSub, role: member.role === "admin" ? "admin" : "agent" };
+
+  await ensureCustomerWorkspace(claims);
+  return {
+    ...claims,
+    uid: claims.sub,
+    tenantId: claims.sub,
+    role: "owner",
+    isPlatformOwner: false,
+    subscriptionEnforced: true
+  };
 }
 
-module.exports = { verifyCognitoIdToken, assertCognitoOwner };
+module.exports = { verifyCognitoIdToken, assertCognitoOwner, ensureCustomerWorkspace };
