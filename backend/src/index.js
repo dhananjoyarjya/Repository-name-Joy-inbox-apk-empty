@@ -26,7 +26,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById, getSetting, saveSetting } = require("./awsRepository");
+const { listChats, listMessages, getChat, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById, getSetting, saveSetting } = require("./awsRepository");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -158,6 +158,28 @@ async function getAwsMessages(event) {
   if (!chatId) return jsonResponse(event, 400, { error: "A valid chatId is required." });
   const page = await listMessages(owner.uid || owner.sub, chatId, { limit: Math.min(Math.max(Number(params.limit) || 50, 1), 100), ascending: params.order === "asc", exclusiveStartKey: decodePageCursor(params.cursor) });
   return jsonResponse(event, 200, { messages: page.items.map(({ PK, SK, entityType, ...message }) => ({ ...message, id: message.messageId })), nextCursor: page.lastEvaluatedKey ? Buffer.from(JSON.stringify(page.lastEvaluatedKey)).toString("base64url") : null });
+}
+
+async function getAwsChatById(event) {
+  const owner = await authenticateOwner(event);
+  const chatId = normalizePhoneNumber((event.queryStringParameters || {}).chatId);
+  if (!chatId) return jsonResponse(event, 400, { error: "A valid chatId is required." });
+  const chat = await getChat(owner.uid || owner.sub, chatId);
+  if (!chat) return jsonResponse(event, 404, { error: "Conversation was not found." });
+  const { PK, SK, entityType, ...data } = chat;
+  return jsonResponse(event, 200, { chat: { ...data, id: data.chatId } });
+}
+
+async function getAwsMessageById(event) {
+  const owner = await authenticateOwner(event);
+  const params = event.queryStringParameters || {};
+  const chatId = normalizePhoneNumber(params.chatId);
+  const messageId = String(params.messageId || "");
+  if (!chatId || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) return jsonResponse(event, 400, { error: "Valid chatId and messageId are required." });
+  const message = await findMessage(owner.uid || owner.sub, chatId, messageId);
+  if (!message) return jsonResponse(event, 404, { error: "Message was not found." });
+  const { PK, SK, entityType, ...data } = message;
+  return jsonResponse(event, 200, { message: { ...data, id: data.messageId } });
 }
 
 async function registerFcmToken(event) {
@@ -646,6 +668,16 @@ exports.handler = async (event) => {
   if (method === "GET" && path.endsWith("/messages")) {
     try { return await getAwsMessages(event); }
     catch (error) { console.error("Load AWS messages failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Messages could not be loaded." }); }
+  }
+
+  if (method === "GET" && path.endsWith("/chat")) {
+    try { return await getAwsChatById(event); }
+    catch (error) { console.error("Load AWS conversation failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Conversation could not be loaded." }); }
+  }
+
+  if (method === "GET" && path.endsWith("/message")) {
+    try { return await getAwsMessageById(event); }
+    catch (error) { console.error("Load AWS message failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Message could not be loaded." }); }
   }
 
   if (method === "OPTIONS") {
