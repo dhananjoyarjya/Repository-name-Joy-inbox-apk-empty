@@ -1,11 +1,12 @@
-import type { Timestamp } from "firebase/firestore";
+
+export type DateValue = Date | string | number | { toDate: () => Date };
 
 export interface Chat {
   id: string;
   customerPhone: string;
   customerName: string;
   lastMessage: string;
-  lastMessageAt: Timestamp | null;
+  lastMessageAt: DateValue | null;
   unreadCount: number;
   pinned: boolean;
   archived: boolean;
@@ -21,7 +22,7 @@ export interface ChatMessage {
   direction: "incoming" | "outgoing";
   type: string;
   text: string;
-  timestamp: Timestamp | Date | null;
+  timestamp: DateValue | null;
   mediaId?: string | null;
   mediaStoragePath?: string | null;
   mediaMimeType?: string | null;
