@@ -1,6 +1,8 @@
 const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
 const { DynamoDBDocumentClient, PutCommand } = require("@aws-sdk/lib-dynamodb");
-const { getDb } = require("../src/firebase");
+const { getDb, getFirebaseAdmin } = require("../src/firebase");
+const { getStorage } = require("firebase-admin/storage");
+const { putMediaObject } = require("../src/awsStorage");
 const { OWNER_UID, OWNER_SUB } = require("../src/owner");
 
 const REGION = process.env.AWS_REGION || "ap-south-1";
@@ -10,7 +12,7 @@ const APPLY = process.argv.includes("--apply");
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }), {
   marshallOptions: { removeUndefinedValues: true },
 });
-const counts = { scanned: 0, copied: 0, alreadyPresent: 0, skipped: 0 };
+const counts = { scanned: 0, copied: 0, alreadyPresent: 0, skipped: 0, mediaCopied: 0, mediaMissing: 0 };
 
 function asDate(value, fallback = new Date()) {
   if (value && typeof value.toDate === "function") return value.toDate();
@@ -60,7 +62,7 @@ async function put(item) {
   }
 }
 
-async function migrateChats(db) {
+async function migrateChats(db, storageBucket) {
   const chats = await db.collection("chats").get();
   for (const chatDoc of chats.docs) {
     const id = phoneId(chatDoc.id);
@@ -83,6 +85,23 @@ async function migrateChats(db) {
         messageId,
         timestamp: timestamp.toISOString(),
       });
+
+      if (typeof message.mediaStoragePath === "string" && /^messages\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(message.mediaStoragePath)) {
+        const legacyFile = storageBucket.file(message.mediaStoragePath);
+        const [exists] = await legacyFile.exists();
+        if (exists) {
+          const [[buffer], [metadata]] = await Promise.all([legacyFile.download(), legacyFile.getMetadata()]);
+          await putMediaObject({
+            key: message.mediaStoragePath,
+            buffer,
+            contentType: metadata.contentType || message.mediaMimeType || "application/octet-stream",
+            filename: metadata.metadata?.originalName || message.mediaFilename || "attachment",
+          });
+          counts.mediaCopied += 1;
+        } else {
+          counts.mediaMissing += 1;
+        }
+      }
     }
 
     const requests = await chatDoc.ref.collection("sendRequests").get();
@@ -136,8 +155,12 @@ async function migrateDeletedChats(db) {
 
 async function main() {
   if (PK === "OWNER#" + OWNER_UID) throw new Error("The source and target owner IDs must differ.");
+  getFirebaseAdmin();
+  const bucketName = process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET;
+  if (!bucketName) throw new Error("FIREBASE_STORAGE_BUCKET is required to migrate legacy media.");
+  const storageBucket = getStorage().bucket(bucketName);
   const db = getDb();
-  await migrateChats(db);
+  await migrateChats(db, storageBucket);
   await migrateUserSubcollection(db, "contacts", "CONTACT", (doc) => doc.id);
   await migrateUserSubcollection(db, "quickReplies", "QUICK_REPLY", (doc) => doc.id);
   await migrateGreetingSettings(db);
