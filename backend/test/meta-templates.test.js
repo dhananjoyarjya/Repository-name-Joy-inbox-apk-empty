@@ -88,3 +88,46 @@ test("rejects unsafe Meta pagination URLs before forwarding tenant credentials",
   }), /unsafe templates pagination URL/);
   assert.equal(calls, 1);
 });
+
+const { sendWhatsAppTemplate } = require("../src/whatsapp");
+
+test("sends a WhatsApp template with tenant credentials and template components", async () => {
+  const originalFetch = global.fetch;
+  let request;
+  global.fetch = async (url, options) => {
+    request = { url: String(url), options };
+    return { ok: true, json: async () => ({ messages: [{ id: "wamid.template.1" }] }) };
+  };
+  try {
+    const result = await sendWhatsAppTemplate("+919876543210", {
+      name: "welcome_customer",
+      language: "en_US",
+      components: [{ type: "body", parameters: [{ type: "text", text: "Asha" }] }]
+    }, { accessToken: "tenant-access-token-123456789", phoneNumberId: "123456789" });
+    assert.equal(result.messageId, "wamid.template.1");
+    assert.match(request.url, /123456789\/messages$/);
+    assert.equal(request.options.headers.Authorization, "Bearer tenant-access-token-123456789");
+    const payload = JSON.parse(request.options.body);
+    assert.equal(payload.type, "template");
+    assert.equal(payload.template.name, "welcome_customer");
+    assert.equal(payload.template.language.code, "en_US");
+    assert.equal(payload.template.components[0].parameters[0].text, "Asha");
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test("rejects malformed template send input before calling Meta", async () => {
+  const originalFetch = global.fetch;
+  let calls = 0;
+  global.fetch = async () => { calls += 1; throw new Error("should not be called"); };
+  try {
+    await assert.rejects(sendWhatsAppTemplate("bad", {
+      name: "Welcome!",
+      language: "en_US"
+    }, { accessToken: "tenant-access-token-123456789", phoneNumberId: "123456789" }), /valid WhatsApp template/);
+    assert.equal(calls, 0);
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
