@@ -136,8 +136,8 @@ async function saveIncomingMessage(message, contactName) {
 
 async function maybeSendGreeting(phone, inboundMessage) {
   const settings = await getSetting(OWNER_SUB, "greeting");
-  const greetingText = String(settings.text || "").trim();
-  if (!settings.enabled || !greetingText || greetingText.length > 1024) return;
+  const greetingText = String(settings?.text || "").trim();
+  if (!settings?.enabled || !greetingText || greetingText.length > 1024) return;
 
   const inboundTime = Number(inboundMessage.timestamp) ? new Date(Number(inboundMessage.timestamp) * 1000) : new Date();
   const isWithinServiceWindow = inboundTime.getTime() <= Date.now() + 5 * 60 * 1000 && Date.now() - inboundTime.getTime() < 24 * 60 * 60 * 1000;
