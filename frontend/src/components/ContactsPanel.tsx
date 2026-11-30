@@ -46,7 +46,7 @@ export default function ContactsPanel({
       },
       (listenerError) => {
         console.error("Contacts listener failed:", listenerError);
-        setError("Contacts could not be loaded. Check Firestore access and connection.");
+        setError("Contacts could not be loaded. Check the AWS API connection and permissions.");
         setLoading(false);
       }
     );
