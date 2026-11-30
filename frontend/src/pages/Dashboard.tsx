@@ -74,6 +74,7 @@ import {
 } from "../services/whatsapp";
 import { mergeChatMessages } from "../services/messageReconciliation";
 import QuickReplies from "../components/QuickReplies";
+import ConversationWorkspace from "../components/ConversationWorkspace";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
 
 
@@ -2241,6 +2242,7 @@ export default function Dashboard() {
               </header>
               )}
 
+              <ConversationWorkspace chatId={selectedChat.id} />
               <section
                 ref={messageHistoryRef}
                 className="message-history"
