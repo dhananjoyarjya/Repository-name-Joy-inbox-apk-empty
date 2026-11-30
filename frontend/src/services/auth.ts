@@ -1,51 +1,30 @@
 import {
-  signInWithEmailAndPassword,
-  createUserWithEmailAndPassword,
-  signInWithPopup,
-  signOut,
-  onAuthStateChanged,
-  type User,
-} from "firebase/auth";
+  getCurrentCognitoUser,
+  initializeCognitoAuth,
+  observeCognitoAuth,
+  signOutCognito,
+  startCognitoLogin,
+  type CognitoUser,
+} from "./cognitoSession";
 
-import { auth, googleProvider } from "../firebase/config";
+export type { CognitoUser as User };
 
-export async function loginWithEmail(
-  email: string,
-  password: string
-): Promise<User> {
-  const result = await signInWithEmailAndPassword(
-    auth,
-    email.trim(),
-    password
-  );
-
-  return result.user;
-}
-
-export async function registerWithEmail(
-  email: string,
-  password: string
-): Promise<User> {
-  const result = await createUserWithEmailAndPassword(
-    auth,
-    email.trim(),
-    password
-  );
-
-  return result.user;
-}
-
-export async function loginWithGoogle(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+export async function loginWithCognito(): Promise<void> {
+  await startCognitoLogin();
 }
 
 export async function logout(): Promise<void> {
-  await signOut(auth);
+  await signOutCognito();
 }
 
-export function observeAuth(
-  callback: (user: User | null) => void
-) {
-  return onAuthStateChanged(auth, callback);
+export function observeAuth(callback: (user: CognitoUser | null) => void) {
+  return observeCognitoAuth(callback);
+}
+
+export async function initializeAuth(): Promise<CognitoUser | null> {
+  return initializeCognitoAuth();
+}
+
+export function currentUser(): CognitoUser | null {
+  return getCurrentCognitoUser();
 }
