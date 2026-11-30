@@ -859,6 +859,57 @@ function decodeWorkspaceCursor(value, expectedPk, prefix) {
   }
 }
 
+async function getCustomerContacts(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const params = event.queryStringParameters || {};
+  const limit = params.limit === undefined ? 100 : Number(params.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
+  const pk = `WORKSPACE#${workspace.workspaceId}#CONTACTS`;
+  const nextKey = decodeWorkspaceCursor(params.cursor, pk, "CONTACT#");
+  const page = await workspaceChatStore.listContacts(workspace.workspaceId, { limit, nextKey });
+  return jsonResponse(event, 200, {
+    contacts: page.items.map(({ PK, SK, entityType, workspaceId, ...contact }) => contact),
+    nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
+  });
+}
+
+async function saveCustomerContact(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(key => !["phone", "name", "email", "notes", "source"].includes(key)) ||
+      typeof body.phone !== "string" || !/^\\+?[1-9]\\d{6,14}$/.test(body.phone) ||
+      typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100 ||
+      (body.email !== undefined && (typeof body.email !== "string" || body.email.length > 254 || (body.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(body.email)))) ||
+      (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 1000)) ||
+      (body.source !== undefined && !["local", "whatsapp"].includes(body.source))) {
+    return jsonResponse(event, 400, { error: "Valid contact name, phone, email, notes and source are required." });
+  }
+  const contact = await workspaceChatStore.upsertContact(workspace.workspaceId, body.phone, body.name.trim(), {
+    email: body.email || "", notes: body.notes || "", source: body.source || "local"
+  });
+  return jsonResponse(event, 200, { success: true, contact });
+}
+
+async function removeCustomerContact(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      typeof body.id !== "string" || !/^[1-9]\\d{6,14}$/.test(body.id)) {
+    return jsonResponse(event, 400, { error: "A valid contact ID is required." });
+  }
+  await workspaceChatStore.deleteContact(workspace.workspaceId, body.id);
+  return jsonResponse(event, 200, { success: true });
+}
+
 async function getCustomerChats(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -1436,6 +1487,21 @@ exports.handler = async (event) => {
         retryable: error.retryable ?? !error.definitive
       });
     }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/contacts")) {
+    try { return await getCustomerContacts(event); }
+    catch (error) { console.error("Load customer contacts failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer contacts could not be loaded." }); }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/contacts")) {
+    try { return await saveCustomerContact(event); }
+    catch (error) { console.error("Save customer contact failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer contact could not be saved." }); }
+  }
+
+  if (method === "DELETE" && path.endsWith("/customer/contacts")) {
+    try { return await removeCustomerContact(event); }
+    catch (error) { console.error("Delete customer contact failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer contact could not be deleted." }); }
   }
 
   if (method === "GET" && path.endsWith("/customer/chats")) {
