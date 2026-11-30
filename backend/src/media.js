@@ -1,4 +1,4 @@
-const { putMediaObject, deleteMediaObject, createMediaDownloadUrl } = require("./awsStorage");
+const { putMediaObject, deleteMediaObject, createMessageMediaDownloadUrl } = require("./awsStorage");
 const GRAPH_API_VERSION = process.env.GRAPH_API_VERSION || "v26.0";
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 const MAX_INCOMING_BYTES = 16 * 1024 * 1024;
@@ -163,7 +163,7 @@ async function deleteMessageMedia(storagePath) {
 
 async function getSignedMediaUrl(storagePath) {
   if (typeof storagePath !== "string" || !/^messages\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) throw new Error("Media reference is invalid.");
-  const signed = await createMediaDownloadUrl({ userId: "joy-inbox", key: storagePath });
+  const signed = await createMessageMediaDownloadUrl(storagePath);
   return { url: signed.downloadUrl, expiresAt: Date.now() + signed.expiresIn * 1000 };
 }
 
