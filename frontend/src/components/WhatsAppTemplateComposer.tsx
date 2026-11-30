@@ -18,6 +18,11 @@ function bodyVariables(template: CustomerWhatsAppTemplate): number[] {
   return [...new Set([...matches].map((match) => Number(match[1])))].sort((a, b) => a - b);
 }
 
+function hasSequentialBodyVariables(template: CustomerWhatsAppTemplate): boolean {
+  const variables = bodyVariables(template);
+  return variables.every((value, index) => value === index + 1);
+}
+
 function isSimpleTextTemplate(template: CustomerWhatsAppTemplate): boolean {
   return template.components.every((item) => {
     const type = String(item.type || "").toUpperCase();
@@ -66,6 +71,14 @@ export default function WhatsAppTemplateComposer({ recipient, disabled = false }
       setError("This template contains media or interactive buttons. This composer currently supports text-only templates.");
       return;
     }
+    if (!selected.language || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(selected.language)) {
+      setError("This template does not have a valid language code. Refresh templates in WhatsApp Manager.");
+      return;
+    }
+    if (!hasSequentialBodyVariables(selected)) {
+      setError("This template uses non-sequential body placeholders. It cannot be safely sent from this composer yet.");
+      return;
+    }
     const missing = variables.find((index) => !values[index]?.trim());
     if (missing) { setError("Please enter value for {{" + missing + "}}."); return; }
     setSending(true); setError("");
@@ -76,7 +89,7 @@ export default function WhatsAppTemplateComposer({ recipient, disabled = false }
       }] : [];
       await sendCustomerWhatsAppTemplate({
         phoneNumberId, to: recipient, templateName: selected.name,
-        language: selected.language || "en", components,
+        language: selected.language, components,
       });
       setSuccess("Template sent. Delivery status will update in the conversation.");
       setSelectedName(""); setValues({});
