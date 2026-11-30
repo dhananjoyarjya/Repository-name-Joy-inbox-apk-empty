@@ -33,7 +33,7 @@ const {
   markSendRequestFailed
 } = require("./sendRequests");
 const {
-  getDeviceDocument,
+  getDeviceId,
   isValidFcmToken,
   isValidInstallationId
 } = require("./push");
@@ -277,11 +277,8 @@ async function registerFcmToken(event) {
     });
   }
 
-  const deviceRef = getDeviceDocument(getDb(), owner.uid, body.installationId);
-  await deviceRef.set({
-    token: body.token,
-    updatedAt: new Date()
-  });
+  const deviceId = getDeviceId(body.installationId);
+  await saveNamedRecord(owner.uid || owner.sub, "DEVICE", deviceId, { token: body.token, installationId: body.installationId, updatedAt: new Date().toISOString() });
 
   return jsonResponse(event, 200, { success: true });
 }
@@ -306,7 +303,7 @@ async function removeFcmToken(event) {
     });
   }
 
-  await getDeviceDocument(getDb(), owner.uid, body.installationId).delete();
+  await deleteNamedRecord(owner.uid || owner.sub, "DEVICE", getDeviceId(body.installationId));
   return jsonResponse(event, 200, { success: true });
 }
 
