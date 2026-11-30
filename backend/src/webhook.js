@@ -4,7 +4,7 @@ const { verifyMetaSignature, getRawBody } = require("./security");
 const { normalizePhoneNumber, sendWhatsAppText } = require("./whatsapp");
 const { downloadWhatsAppMedia } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { getChat, findMessage, saveChat, saveMessageIfAbsent, getDeletedChat, updateMessageById, getSetting } = require("./awsRepository");
+const { getChat, findMessage, saveChat, saveMessageIfAbsent, getDeletedChat, updateMessageById, getSetting, getNamedRecord, saveNamedRecord } = require("./awsRepository");
 const { sendIncomingTextNotification } = require("./push");
 
 function getVerifyToken() {
@@ -122,12 +122,14 @@ async function saveIncomingMessage(message, contactName) {
   });
 
   try {
-    const contactRef = getDb().collection("users").doc(OWNER_UID).collection("contacts").doc(phone);
-    await getDb().runTransaction(async (transaction) => {
-      const contactSnapshot = await transaction.get(contactRef);
-      const contact = { phone: "+" + phone, phoneId: phone, source: contactSnapshot.exists ? contactSnapshot.data().source || "whatsapp" : "whatsapp", lastSeenAt: new Date(), updatedAt: new Date() };
-      if (!contactSnapshot.exists) { contact.name = contactName || "+" + phone; contact.email = ""; contact.notes = ""; contact.createdAt = new Date(); }
-      transaction.set(contactRef, contact, { merge: true });
+    const existingContact = await getNamedRecord(OWNER_UID, "CONTACT", phone);
+    await saveNamedRecord(OWNER_UID, "CONTACT", phone, {
+      phone: "+" + phone, phoneId: phone,
+      name: existingContact?.name || contactName || "+" + phone,
+      email: existingContact?.email || "", notes: existingContact?.notes || "",
+      source: existingContact?.source || "whatsapp",
+      createdAt: existingContact?.createdAt || timestamp.toISOString(),
+      lastSeenAt: new Date().toISOString()
     });
   } catch (error) { console.error("WhatsApp contact sync failed:", error); }
   return true;
