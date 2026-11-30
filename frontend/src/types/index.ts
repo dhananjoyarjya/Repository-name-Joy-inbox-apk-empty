@@ -52,8 +52,8 @@ export interface QuickReply {
   title: string;
   shortcut: string;
   message: string;
-  createdAt: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt: DateValue | null;
+  updatedAt?: DateValue | null;
 }
 
 export interface Contact {
@@ -63,8 +63,8 @@ export interface Contact {
   email?: string;
   notes?: string;
   source: "local" | "whatsapp";
-  createdAt?: Timestamp | null;
-  updatedAt?: Timestamp | null;
+  createdAt?: DateValue | null;
+  updatedAt?: DateValue | null;
 }
 
 export interface AuthUser {
