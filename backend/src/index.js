@@ -26,7 +26,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById } = require("./awsRepository");
+const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById, getSetting, saveSetting } = require("./awsRepository");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -634,60 +634,20 @@ async function getConnectionStatus(event) {
 
 async function getGreetingSettings(event) {
   const owner = await authenticateOwner(event);
-  const snapshot = await getDb()
-    .collection("users")
-    .doc(owner.uid)
-    .collection("settings")
-    .doc("greeting")
-    .get();
-  const data = snapshot.exists ? snapshot.data() : {};
-  return jsonResponse(event, 200, {
-    enabled: Boolean(data.enabled),
-    text: String(data.text || ""),
-    trigger: "first_inbound"
-  });
+  const data = await getSetting(owner.uid || owner.sub, "greeting");
+  return jsonResponse(event, 200, { enabled: Boolean(data?.enabled), text: String(data?.text || ""), trigger: "first_inbound" });
 }
 
 async function saveGreetingSettings(event) {
   const owner = await authenticateOwner(event);
   const body = parseBody(event);
-  if (
-    !body ||
-    typeof body !== "object" ||
-    Array.isArray(body) ||
-    typeof body.enabled !== "boolean" ||
-    typeof body.text !== "string"
-  ) {
-    return jsonResponse(event, 400, {
-      error: "Greeting enabled state and text are required."
-    });
+  if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.enabled !== "boolean" || typeof body.text !== "string") {
+    return jsonResponse(event, 400, { error: "Greeting enabled state and text are required." });
   }
-
   const text = body.text.trim();
-  if (text.length > 1024 || (body.enabled && !text)) {
-    return jsonResponse(event, 400, {
-      error: "Enabled greetings require text of at most 1024 characters."
-    });
-  }
-
-  await getDb()
-    .collection("users")
-    .doc(owner.uid)
-    .collection("settings")
-    .doc("greeting")
-    .set({
-      enabled: body.enabled,
-      text,
-      trigger: "first_inbound",
-      updatedAt: new Date()
-    }, { merge: true });
-
-  return jsonResponse(event, 200, {
-    success: true,
-    enabled: body.enabled,
-    text,
-    trigger: "first_inbound"
-  });
+  if (text.length > 1024 || (body.enabled && !text)) return jsonResponse(event, 400, { error: "Enabled greetings require text of at most 1024 characters." });
+  await saveSetting(owner.uid || owner.sub, "greeting", { enabled: body.enabled, text, trigger: "first_inbound" });
+  return jsonResponse(event, 200, { success: true, enabled: body.enabled, text, trigger: "first_inbound" });
 }
 
 exports.handler = async (event) => {
