@@ -26,7 +26,7 @@ function normalizeTemplates(items) {
 function validateNextPageUrl(value, businessAccountId, version) {
   let next;
   try { next = new URL(value); } catch { throw new Error("Meta returned an invalid templates pagination URL."); }
-  const expectedPath = \`/\${version}/\${businessAccountId}/message_templates\`;
+  const expectedPath = "/" + version + "/" + businessAccountId + "/message_templates";
   if (next.protocol !== "https:" || next.hostname !== "graph.facebook.com" ||
       next.port || next.username || next.password || next.pathname !== expectedPath) {
     throw new Error("Meta returned an unsafe templates pagination URL.");
@@ -40,7 +40,7 @@ async function listWhatsAppTemplates({ businessAccountId, accessToken }, options
   if (typeof fetchImpl !== "function") throw new Error("HTTP fetch is unavailable.");
   const version = options.graphApiVersion || GRAPH_API_VERSION;
   if (!/^v\d+\.\d+$/.test(version)) throw new Error("Graph API version is invalid.");
-  let nextUrl = new URL(\`https://graph.facebook.com/\${version}/\${businessAccountId}/message_templates\`);
+  let nextUrl = new URL("https://graph.facebook.com/" + version + "/" + businessAccountId + "/message_templates");
   nextUrl.searchParams.set("fields", "id,name,status,category,language,components");
   nextUrl.searchParams.set("limit", "100");
   const visited = new Set();
@@ -52,7 +52,7 @@ async function listWhatsAppTemplates({ businessAccountId, accessToken }, options
     visited.add(currentUrl);
     const response = await fetchImpl(nextUrl, {
       method: "GET",
-      headers: { Authorization: \`Bearer \${accessToken}\` }
+      headers: { Authorization: "Bearer " + accessToken }
     });
     const payload = await response.json().catch(() => ({}));
     if (!response.ok) {
