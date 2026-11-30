@@ -1,9 +1,10 @@
 
+const crypto = require("crypto");
 const { verifyMetaSignature, getRawBody } = require("./security");
 const { normalizePhoneNumber, sendWhatsAppText } = require("./whatsapp");
 const { downloadWhatsAppMedia } = require("./media");
 const { OWNER_SUB } = require("./owner");
-const { getChat, findMessage, saveChat, saveMessageIfAbsent, getDeletedChat, updateMessageById, getSetting, getNamedRecord, saveNamedRecord } = require("./awsRepository");
+const { getChat, findMessage, saveChat, saveMessage, saveMessageIfAbsent, getDeletedChat, updateMessageById, updateChatFields, getSetting, getNamedRecord, saveNamedRecord, listNamedRecords, claimSendRequest, updateSendRequest } = require("./awsRepository");
 const { sendIncomingTextNotification } = require("./push");
 
 function getVerifyToken() {
@@ -159,6 +160,62 @@ async function maybeSendGreeting(phone, inboundMessage) {
   }
 }
 
+
+function workflowMessageId(workflowId, inboundMessageId) {
+  const hex = crypto.createHash("sha256").update(workflowId + ":" + inboundMessageId).digest("hex").slice(0, 32).split("");
+  hex[12] = "4";
+  hex[16] = (parseInt(hex[16], 16) & 3 | 8).toString(16);
+  const value = hex.join("");
+  return value.slice(0, 8) + "-" + value.slice(8, 12) + "-" + value.slice(12, 16) + "-" + value.slice(16, 20) + "-" + value.slice(20);
+}
+
+async function runIncomingAutomations(phone, inboundMessage) {
+  const page = await listNamedRecords(OWNER_SUB, "WORKFLOW", { limit: 100, ascending: false });
+  const messageText = inboundMessage.type === "text" ? String(inboundMessage.text?.body || "") : "";
+  for (const workflow of page.items) {
+    if (workflow.enabled !== true || workflow.trigger !== "incoming_message") continue;
+    const keyword = String(workflow.keyword || "").trim().toLowerCase();
+    if (keyword && !messageText.toLowerCase().includes(keyword)) continue;
+    const action = workflow.action || {};
+    if (action.type === "set_status" && ["open", "pending", "resolved"].includes(action.status)) {
+      await updateChatFields(OWNER_SUB, phone, { status: action.status, updatedAt: new Date().toISOString() });
+      continue;
+    }
+    if (action.type === "add_tag" && typeof action.tag === "string" && action.tag.trim()) {
+      const chat = await getChat(OWNER_SUB, phone);
+      if (!chat) continue;
+      const tags = Array.isArray(chat.tags) ? chat.tags : [];
+      const tag = action.tag.trim().toLowerCase();
+      if (!tags.includes(tag) && tags.length < 10) await updateChatFields(OWNER_SUB, phone, { tags: [...tags, tag], updatedAt: new Date().toISOString() });
+      continue;
+    }
+    if (action.type === "send_text" && typeof action.text === "string" && action.text.trim()) {
+      const inboundTime = Number(inboundMessage.timestamp) ? new Date(Number(inboundMessage.timestamp) * 1000) : new Date();
+      if (Number.isNaN(inboundTime.getTime()) || Date.now() - inboundTime.getTime() >= 24 * 60 * 60 * 1000 || inboundTime.getTime() > Date.now() + 5 * 60 * 1000) continue;
+      const clientMessageId = workflowMessageId(String(workflow.id || workflow.SK || "workflow"), String(inboundMessage.id || ""));
+      const payloadHash = crypto.createHash("sha256").update(JSON.stringify({ phone, text: action.text.trim(), workflowId: workflow.id || workflow.SK, inboundMessageId: inboundMessage.id })).digest("hex");
+      const claim = await claimSendRequest(OWNER_SUB, phone, clientMessageId, payloadHash);
+      if (claim.state !== "claimed") continue;
+      try {
+        const result = await sendWhatsAppText(phone, action.text.trim());
+        const timestamp = new Date();
+        await saveMessage(OWNER_SUB, phone, {
+          messageId: result.messageId, clientMessageId, direction: "outgoing", type: "text",
+          text: action.text.trim(), timestamp, status: "sent", source: "automation", sender: "owner"
+        });
+        await saveChat(OWNER_SUB, phone, {
+          customerPhone: phone, lastMessage: action.text.trim(), lastMessageAt: timestamp.toISOString(),
+          lastMessageDirection: "outgoing"
+        });
+        await updateSendRequest(OWNER_SUB, phone, clientMessageId, { status: "completed", messageId: result.messageId });
+      } catch (error) {
+        if (error?.definitive) await updateSendRequest(OWNER_SUB, phone, clientMessageId, { status: "failed", error: String(error.message || "Automation send failed.").slice(0, 300) });
+        console.error("Automation send failed:", error);
+      }
+    }
+  }
+}
+
 async function updateMessageStatus(status) {
   const messageId = status.id;
   const recipient = normalizePhoneNumber(status.recipient_id);
@@ -188,6 +245,11 @@ async function processWebhookPayload(payload) {
           contact?.profile?.name || message.from;
 
         const created = await saveIncomingMessage(message, contactName);
+        try {
+          await runIncomingAutomations(normalizePhoneNumber(message.from), message);
+        } catch (automationError) {
+          console.error("Incoming automation processing failed:", automationError);
+        }
         if (created) {
           if (message.type === "text") {
             try {
