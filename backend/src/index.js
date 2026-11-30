@@ -101,6 +101,19 @@ async function authenticateOwner(event) {
     throw error;
   }
 
+  if (process.env.AUTH_PROVIDER === "cognito") {
+    const { verifyCognitoIdToken, assertCognitoOwner } = require("./cognitoAuth");
+    let claims;
+    try {
+      claims = await verifyCognitoIdToken(idToken);
+    } catch (error) {
+      const authenticationError = new Error("Cognito ID token is invalid or expired.");
+      authenticationError.statusCode = 401;
+      throw authenticationError;
+    }
+    return assertCognitoOwner(claims);
+  }
+
   const admin = getFirebaseAdmin();
   let decoded;
   try {
