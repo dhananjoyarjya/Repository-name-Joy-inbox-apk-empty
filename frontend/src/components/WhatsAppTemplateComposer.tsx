@@ -28,7 +28,7 @@ function isSimpleTextTemplate(template: CustomerWhatsAppTemplate): boolean {
     const type = String(item.type || "").toUpperCase();
     if (type === "BODY" || type === "FOOTER") return true;
     if (type !== "HEADER" || String(item.format || "").toUpperCase() !== "TEXT") return false;
-    return typeof item.text !== "string" || !/\\{\\{\\s*\\d+\\s*\\}\\}/.test(item.text);
+    return typeof item.text !== "string" || !/\{\{\s*\d+\s*\}\}/.test(item.text);
   });
 }
 
