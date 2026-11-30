@@ -75,7 +75,7 @@ import {
 import { mergeChatMessages } from "../services/messageReconciliation";
 import QuickReplies from "../components/QuickReplies";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
-import type { DocumentData, QueryDocumentSnapshot } from "firebase/firestore";
+
 
 type View = "chats" | "contacts" | "replies" | "archived" | "settings";
 type ChatFilter = "all" | "unread" | "pinned";
@@ -176,7 +176,7 @@ export default function Dashboard() {
   const [chats, setChats] = useState<Chat[]>([]);
   const [recentChats, setRecentChats] = useState<Chat[]>([]);
   const [olderChats, setOlderChats] = useState<Chat[]>([]);
-  const [chatCursor, setChatCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [chatCursor, setChatCursor] = useState<string | null>(null);
   const [hasOlderChats, setHasOlderChats] = useState(false);
   const [loadingOlderChats, setLoadingOlderChats] = useState(false);
   const [selectedChat, setSelectedChat] = useState<Chat | null>(null);
