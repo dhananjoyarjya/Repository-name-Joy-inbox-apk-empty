@@ -174,12 +174,13 @@ async function sendWhatsAppMedia(to, type, mediaId, caption, filename, contextMe
 function getTemplateConfiguration() {
   const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
   const businessAccountId = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
-  if (!accessToken || !businessAccountId) {
+  const phoneNumberId = process.env.PHONE_NUMBER_ID;
+  if (!accessToken || !businessAccountId || !phoneNumberId) {
     const error = new Error("WhatsApp Business Account ID and API access token are required for template management.");
     error.statusCode = 503;
     throw error;
   }
-  return { accessToken, businessAccountId };
+  return { accessToken, businessAccountId, phoneNumberId };
 }
 
 async function listWhatsAppTemplates() {
@@ -207,7 +208,7 @@ async function listWhatsAppTemplates() {
 }
 
 async function sendWhatsAppTemplate(to, name, language, components = []) {
-  const { accessToken } = getTemplateConfiguration();
+  const { accessToken, phoneNumberId } = getTemplateConfiguration();
   const recipient = normalizePhoneNumber(to);
   if (!recipient || !/^[a-z0-9_]{1,512}$/.test(String(name || "")) || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(String(language || ""))) {
     throw definitiveError("A valid recipient, approved template name, and language are required.");
@@ -222,7 +223,7 @@ async function sendWhatsAppTemplate(to, name, language, components = []) {
   const startedAt = Date.now();
   let response;
   try {
-    response = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(process.env.PHONE_NUMBER_ID || "")}/messages`, {
+    response = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(phoneNumberId)}/messages`, {
       method: "POST",
       headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({
