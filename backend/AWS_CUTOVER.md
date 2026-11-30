@@ -45,15 +45,22 @@ The owner-only frontend and API both enforce Cognito subject `9113ad9a-50b1-703d
 
 Earlier records were written under the legacy Firebase UID partition `OWNER#Vy49nGnw74gR5SFHmjN0DOQ2QFE3`. The new Cognito owner partition is `OWNER#9113ad9a-50b1-703d-cbda-b97bfafa3eaf`.
 
-The migration script copies records idempotently and retains the source partition:
+Two migration scripts are provided. Run them in this order: first copy any already-migrated AWS records from the old DynamoDB partition, then import the remaining Firestore records and Firebase Storage media. Both scripts are idempotent and retain their source data.
 
 ```bash
 cd backend
+
+# 1) Existing DynamoDB owner partition: dry run, then apply
 AWS_REGION=ap-south-1 JOY_INBOX_TABLE=JoyInboxMessages COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf npm run migrate-owner-data
 AWS_REGION=ap-south-1 JOY_INBOX_TABLE=JoyInboxMessages COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf npm run migrate-owner-data -- --apply
+
+# 2) Legacy Firestore chats/messages, contacts, quick replies, greeting settings,
+#    deleted-chat markers, FCM device tokens, and Firebase Storage media
+AWS_REGION=ap-south-1 JOY_INBOX_TABLE=JoyInboxMessages COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf FIREBASE_STORAGE_BUCKET=YOUR_EXISTING_FIREBASE_BUCKET npm run migrate-firestore-data
+AWS_REGION=ap-south-1 JOY_INBOX_TABLE=JoyInboxMessages COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf FIREBASE_STORAGE_BUCKET=YOUR_EXISTING_FIREBASE_BUCKET npm run migrate-firestore-data -- --apply
 ```
 
-Run the first command as a dry run, review the source/target counts, then run the second with AWS credentials authorized for the table. Do not delete the legacy partition until the migrated app has been checked.
+The Firestore migration requires the existing Firebase Admin service-account environment variables and read access to the old Firestore and Storage bucket, plus DynamoDB write access and S3 write access. Its dry run reads Firestore and checks media existence but does not write to DynamoDB or S3. Review the counts before applying. Do not delete the legacy Firestore documents, Firebase Storage objects, or DynamoDB source partition until the migrated app has been checked.
 
 ## Cloudflare Pages environment
 
@@ -71,7 +78,7 @@ Keep the existing Firebase web config and VAPID key only while using Firebase Cl
 
 ## Deployment order
 
-1. Run the owner-partition migration in dry-run mode, then apply it.
+1. Run both migrations in dry-run mode, then apply them in the documented order.
 2. Update the Lambda environment variables above and deploy the latest Lambda ZIP artifact from the GitHub Actions workflow.
 3. Deploy the frontend from `main` to Cloudflare Pages with the build variables above.
 4. Test Cognito login, chat list, incoming/outgoing text, media upload/download, contacts, quick replies, deletion, and push notifications.
