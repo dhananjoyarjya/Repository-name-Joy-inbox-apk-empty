@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { validateMetaId, exchangeEmbeddedSignup } = require("../src/meta-onboarding");
+const { validateMetaId, exchangeEmbeddedSignup, subscribeWhatsAppApp } = require("../src/meta-onboarding");
 
 test("validates Meta business and phone identifiers", () => {
   assert.equal(validateMetaId("123456789012345", "WABA ID"), "123456789012345");
@@ -63,4 +63,26 @@ test("rejects malformed authorization codes before network calls", async () => {
     /authorization code/
   );
   assert.equal(called, false);
+});
+
+test("subscribes the authorized WABA to the Joy Inbox webhook app", async () => {
+  let request;
+  const result = await subscribeWhatsAppApp("999999999999999", "EAAG" + "x".repeat(40), {
+    fetch: async (url, options) => {
+      request = { url: String(url), method: options.method };
+      return { ok: true, async json() { return { success: true }; } };
+    }
+  });
+  assert.equal(result, true);
+  assert.equal(request.method, "POST");
+  assert.match(request.url, /999999999999999\\/subscribed_apps/);
+});
+
+test("fails closed when Meta webhook subscription is rejected", async () => {
+  await assert.rejects(
+    subscribeWhatsAppApp("999999999999999", "EAAG" + "x".repeat(40), {
+      fetch: async () => ({ ok: false, async json() { return { error: { message: "permission denied" } }; } })
+    }),
+    /could not subscribe/
+  );
 });
