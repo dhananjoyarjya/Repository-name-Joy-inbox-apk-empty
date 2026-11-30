@@ -47,7 +47,7 @@ test("rejects a phone number not included in the selected WABA", async () => {
       code: "AQD-valid-one-time-code",
       wabaId: "999999999999999",
       phoneNumberId: "123456789012345"
-    }, { appSecret: "s".repeat(32), fetch: fakeFetch }),
+    }, { appId: "123456789012345", appSecret: "s".repeat(32), fetch: fakeFetch }),
     /does not belong/
   );
 });
