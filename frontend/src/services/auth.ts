@@ -4,6 +4,7 @@ import {
   observeCognitoAuth,
   signOutCognito,
   startCognitoLogin,
+  startCognitoSignup,
   type CognitoUser,
 } from "./cognitoSession";
 
@@ -11,6 +12,10 @@ export type { CognitoUser as User };
 
 export async function loginWithCognito(): Promise<void> {
   await startCognitoLogin();
+}
+
+export async function signupWithCognito(): Promise<void> {
+  await startCognitoSignup();
 }
 
 export async function logout(): Promise<void> {
