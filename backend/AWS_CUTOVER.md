@@ -92,8 +92,9 @@ The staged release branch adds:
 - Conversation status (open, pending, resolved) and up to 10 customer tags, stored with the chat record in DynamoDB.
 - Private internal notes stored as owner-scoped DynamoDB records; they are not sent to WhatsApp.
 - An approved-template list and template-send endpoint. Sending checks the live WABA template list and rejects templates that are not APPROVED.
+- Incoming-message automation rules for keyword matching and three safe actions: set conversation status, add a customer tag, or send a text reply inside WhatsApp's 24-hour customer-service window. Send actions use idempotency keys to reduce duplicate replies.
 - An inbox overview for conversation counts, unread counts, pinned/archived conversations, statuses, and recent activity. It is a conversation-level overview, not message-delivery or revenue analytics.
 
 The template UI accepts a JSON array of WhatsApp template components for dynamic parameters. Template sends require WHATSAPP_BUSINESS_ACCOUNT_ID; this value is intentionally a placeholder in .env.example and must be taken from the user's Meta Business account, not guessed.
 
-These additions are code only until the pull request is reviewed/merged, the Lambda package is deployed, the required environment variable is set, and live smoke tests pass. Team invitations and per-agent authentication/permissions, queued campaigns with opt-in enforcement, workflow automation scheduling, full-funnel analytics, and paid subscriptions/payment processing are not enabled by this change and require their own secure integration and provider configuration.
+These additions are code only until the pull request is reviewed/merged, the Lambda package is deployed, the required environment variable is set, and live smoke tests pass. Team invitations and per-agent authentication/permissions, queued campaigns with opt-in enforcement, scheduled/delayed workflows, full-funnel analytics, and paid subscriptions/payment processing are not enabled by this change and require their own secure integration and provider configuration.
