@@ -15,7 +15,9 @@ const {
   normalizePhoneNumber,
   sendWhatsAppText,
   sendWhatsAppMedia,
-  checkWhatsAppConnection
+  checkWhatsAppConnection,
+  listWhatsAppTemplates,
+  sendWhatsAppTemplate
 } = require("./whatsapp");
 const {
   MAX_UPLOAD_BYTES,
@@ -568,6 +570,52 @@ async function retrieveMessageMedia(event) {
 }
 
 
+
+async function getWhatsAppTemplates(event) {
+  await authenticateOwner(event);
+  const templates = await listWhatsAppTemplates();
+  return jsonResponse(event, 200, { templates });
+}
+
+async function sendTemplateMessage(event) {
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid || owner.sub;
+  const body = parseBody(event);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "A template message request is required." });
+  const to = normalizePhoneNumber(body.to);
+  const chatId = normalizePhoneNumber(body.chatId || body.to);
+  const name = String(body.name || "");
+  const language = String(body.language || "");
+  const components = body.components === undefined ? [] : body.components;
+  if (!to || !chatId || to !== chatId || !/^\\d{6,20}$/.test(chatId)) return jsonResponse(event, 400, { error: "A valid matching recipient and conversation are required." });
+  if (!Array.isArray(components)) return jsonResponse(event, 400, { error: "Template components must be an array." });
+  const clientMessageId = getClientMessageId(body.clientMessageId);
+  const payloadHash = hashSendPayload({ to, name, language, components });
+  const claim = await claimAwsSendRequest(ownerId, chatId, clientMessageId, payloadHash);
+  if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId });
+  if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId });
+  let result;
+  try {
+    result = await sendWhatsAppTemplate(to, name, language, components);
+  } catch (error) {
+    if (error?.definitive) await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Template could not be sent.").slice(0, 300) });
+    throw error;
+  }
+  const timestamp = new Date();
+  const preview = "[Template: " + name + "]";
+  await saveMessage(ownerId, chatId, {
+    messageId: result.messageId, clientMessageId, direction: "outgoing", type: "template",
+    text: preview, timestamp, status: "sending", source: "template", sender: "owner",
+    templateName: name, templateLanguage: language
+  });
+  await saveChat(ownerId, chatId, {
+    customerPhone: chatId, lastMessage: preview, lastMessageAt: timestamp.toISOString(),
+    lastMessageDirection: "outgoing"
+  });
+  await updateSendRequest(ownerId, chatId, clientMessageId, { status: "completed", messageId: result.messageId });
+  return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId });
+}
+
 function validateChatId(value) {
   const chatId = normalizePhoneNumber(value);
   if (!/^\d{6,20}$/.test(chatId)) {
@@ -861,6 +909,16 @@ exports.handler = async (event) => {
     }
   }
 
+
+
+  if (method === "GET" && path.endsWith("/templates")) {
+    try { return await getWhatsAppTemplates(event); }
+    catch (error) { console.error("Load WhatsApp templates failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "WhatsApp templates could not be loaded." }); }
+  }
+  if (method === "POST" && path.endsWith("/send-template")) {
+    try { return await sendTemplateMessage(event); }
+    catch (error) { console.error("Send WhatsApp template failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : error.message || "Template could not be sent.", retryable: error.retryable ?? !error.definitive }); }
+  }
 
   if (method === "GET" && path.endsWith("/chat-workspace")) {
     try { return await getChatWorkspace(event); }
