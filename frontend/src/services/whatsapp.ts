@@ -149,7 +149,7 @@ export async function sendWhatsAppMessage(
       throw new Error("Conversation or message ID is invalid.");
     }
     const idToken = await getIdToken();
-    const response = await fetch(`${API_URL.replace(/\/$/, "")}/message-state`, {
+    const response = await fetch(`${API_URL.replace(/\/$/, "")}/customer/message-state`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -176,7 +176,7 @@ export async function sendWhatsAppMessage(
       throw new Error("Select between 1 and 50 valid messages.");
     }
     const idToken = await getIdToken();
-    const response = await fetch(`${API_URL.replace(/\/$/, "")}/delete-messages`, {
+    const response = await fetch(`${API_URL.replace(/\/$/, "")}/customer/delete-messages`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -255,7 +255,7 @@ export async function deleteWhatsAppChats(chatIds: string[]) {
   }
 
   const idToken = await getIdToken();
-  const response = await fetch(`${API_URL.replace(/\/$/, "")}/delete-chats`, {
+  const response = await fetch(`${API_URL.replace(/\/$/, "")}/customer/delete-chats`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
