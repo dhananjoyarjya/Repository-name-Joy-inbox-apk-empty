@@ -26,7 +26,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { listChats, listMessages, getChat, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById, getSetting, saveSetting } = require("./awsRepository");
+const { listChats, listMessages, getChat, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById, getSetting, saveSetting, listNamedRecords, getNamedRecord, saveNamedRecord, deleteNamedRecord } = require("./awsRepository");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -180,6 +180,80 @@ async function getAwsMessageById(event) {
   if (!message) return jsonResponse(event, 404, { error: "Message was not found." });
   const { PK, SK, entityType, ...data } = message;
   return jsonResponse(event, 200, { message: { ...data, id: data.messageId } });
+}
+
+function decodePageCursor(value) {
+  if (!value) return undefined;
+  if (typeof value !== "string" || value.length > 2048) throw new Error("Invalid page cursor.");
+  try { const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8")); if (!parsed || typeof parsed.PK !== "string" || typeof parsed.SK !== "string") throw new Error("Invalid cursor."); return parsed; }
+  catch { const error = new Error("Invalid page cursor."); error.statusCode = 400; throw error; }
+}
+
+function encodePageCursor(value) { return value ? Buffer.from(JSON.stringify(value)).toString("base64url") : null; }
+
+async function getContacts(event) {
+  const owner = await authenticateOwner(event);
+  const params = event.queryStringParameters || {};
+  const page = await listNamedRecords(owner.uid || owner.sub, "CONTACT", { limit: Math.min(Number(params.limit) || 100, 100), ascending: true, exclusiveStartKey: decodePageCursor(params.cursor) });
+  const contacts = page.items.map(({ PK, SK, entityType, ...item }) => item).sort((a, b) => String(a.name || "").localeCompare(String(b.name || "")));
+  return jsonResponse(event, 200, { contacts, nextCursor: encodePageCursor(page.lastEvaluatedKey) });
+}
+
+async function saveContactApi(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "A contact object is required." });
+  const phone = String(body.phone || "").trim();
+  const phoneId = phone.replace(/^\+/, "");
+  const name = String(body.name || "").trim();
+  const email = String(body.email || "").trim();
+  const notes = String(body.notes || "").trim();
+  if (!/^\+[1-9]\d{6,14}$/.test(phone) || !name || name.length > 100 || email.length > 254 || notes.length > 1000 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) return jsonResponse(event, 400, { error: "Valid phone, name, email and notes are required." });
+  const source = body.source === "whatsapp" ? "whatsapp" : "local";
+  const existingId = body.existingId ? String(body.existingId) : "";
+  if (existingId && !/^\d{6,20}$/.test(existingId)) return jsonResponse(event, 400, { error: "Invalid existing contact ID." });
+  await saveNamedRecord(owner.uid || owner.sub, "CONTACT", phoneId, { name, phone, email, notes, source, createdAt: body.createdAt || new Date().toISOString() });
+  if (existingId && existingId !== phoneId) await deleteNamedRecord(owner.uid || owner.sub, "CONTACT", existingId);
+  return jsonResponse(event, 200, { success: true, id: phoneId });
+}
+
+async function deleteContactApi(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  const contactId = String(body.contactId || "");
+  if (!/^\d{6,20}$/.test(contactId)) return jsonResponse(event, 400, { error: "A valid contact ID is required." });
+  const deleted = await deleteNamedRecord(owner.uid || owner.sub, "CONTACT", contactId);
+  return jsonResponse(event, deleted ? 200 : 404, { success: deleted });
+}
+
+async function getQuickReplies(event) {
+  const owner = await authenticateOwner(event);
+  const page = await listNamedRecords(owner.uid || owner.sub, "QUICK_REPLY", { limit: 100, ascending: false });
+  const replies = page.items.map(({ PK, SK, entityType, ...item }) => item).sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  return jsonResponse(event, 200, { replies });
+}
+
+async function saveQuickReplyApi(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "A quick reply object is required." });
+  const id = body.replyId ? String(body.replyId) : crypto.randomUUID();
+  const title = String(body.title || "").trim();
+  const shortcut = String(body.shortcut || "").trim().replace(/^\/+/, "").toLowerCase();
+  const message = String(body.message || "").trim();
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || !title || !message || title.length > 60 || shortcut.length > 30 || message.length > 4096 || (shortcut && !/^[a-z0-9_-]+$/.test(shortcut))) return jsonResponse(event, 400, { error: "Valid title, shortcut and message are required." });
+  const current = await getNamedRecord(owner.uid || owner.sub, "QUICK_REPLY", id);
+  await saveNamedRecord(owner.uid || owner.sub, "QUICK_REPLY", id, { title, shortcut, message, createdAt: current?.createdAt || new Date().toISOString() });
+  return jsonResponse(event, 200, { success: true, id });
+}
+
+async function deleteQuickReplyApi(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  const replyId = String(body.replyId || "");
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(replyId)) return jsonResponse(event, 400, { error: "A valid quick reply ID is required." });
+  const deleted = await deleteNamedRecord(owner.uid || owner.sub, "QUICK_REPLY", replyId);
+  return jsonResponse(event, deleted ? 200 : 404, { success: deleted });
 }
 
 async function registerFcmToken(event) {
@@ -550,6 +624,13 @@ exports.handler = async (event) => {
     try { return await getAwsMessageById(event); }
     catch (error) { console.error("Load AWS message failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Message could not be loaded." }); }
   }
+
+  if (path.endsWith("/contacts") && method === "GET") { try { return await getContacts(event); } catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Contacts could not be loaded." }); } }
+  if (path.endsWith("/contacts") && method === "POST") { try { return await saveContactApi(event); } catch (error) { console.error("Save contact failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Contact could not be saved." }); } }
+  if (path.endsWith("/contacts") && method === "DELETE") { try { return await deleteContactApi(event); } catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Contact could not be deleted." }); } }
+  if (path.endsWith("/quick-replies") && method === "GET") { try { return await getQuickReplies(event); } catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick replies could not be loaded." }); } }
+  if (path.endsWith("/quick-replies") && method === "POST") { try { return await saveQuickReplyApi(event); } catch (error) { console.error("Save quick reply failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick reply could not be saved." }); } }
+  if (path.endsWith("/quick-replies") && method === "DELETE") { try { return await deleteQuickReplyApi(event); } catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick reply could not be deleted." }); } }
 
   if (method === "OPTIONS") {
     return emptyResponse(event, 204);
