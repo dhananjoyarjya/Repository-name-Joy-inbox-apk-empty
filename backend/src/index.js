@@ -207,7 +207,8 @@ async function saveContactApi(event) {
   const source = body.source === "whatsapp" ? "whatsapp" : "local";
   const existingId = body.existingId ? String(body.existingId) : "";
   if (existingId && !/^\d{6,20}$/.test(existingId)) return jsonResponse(event, 400, { error: "Invalid existing contact ID." });
-  await saveNamedRecord(owner.uid || owner.sub, "CONTACT", phoneId, { name, phone, email, notes, source, createdAt: body.createdAt || new Date().toISOString() });
+  const currentContact = await getNamedRecord(owner.uid || owner.sub, "CONTACT", phoneId);
+  await saveNamedRecord(owner.uid || owner.sub, "CONTACT", phoneId, { name, phone, email, notes, source, createdAt: currentContact?.createdAt || body.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() });
   if (existingId && existingId !== phoneId) await deleteNamedRecord(owner.uid || owner.sub, "CONTACT", existingId);
   return jsonResponse(event, 200, { success: true, id: phoneId });
 }
@@ -238,7 +239,7 @@ async function saveQuickReplyApi(event) {
   const message = String(body.message || "").trim();
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id) || !title || !message || title.length > 60 || shortcut.length > 30 || message.length > 4096 || (shortcut && !/^[a-z0-9_-]+$/.test(shortcut))) return jsonResponse(event, 400, { error: "Valid title, shortcut and message are required." });
   const current = await getNamedRecord(owner.uid || owner.sub, "QUICK_REPLY", id);
-  await saveNamedRecord(owner.uid || owner.sub, "QUICK_REPLY", id, { title, shortcut, message, createdAt: current?.createdAt || new Date().toISOString() });
+  await saveNamedRecord(owner.uid || owner.sub, "QUICK_REPLY", id, { title, shortcut, message, createdAt: current?.createdAt || new Date().toISOString(), updatedAt: new Date().toISOString() });
   return jsonResponse(event, 200, { success: true, id });
 }
 
