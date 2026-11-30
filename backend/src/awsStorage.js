@@ -54,8 +54,12 @@ async function queryPartition(PK, options = {}) {
   if (typeof PK !== "string" || !PK) throw new TypeError("A partition key is required.");
   const result = await documentClient.send(new QueryCommand({
     TableName: TABLE_NAME,
-    KeyConditionExpression: "PK = :pk",
-    ExpressionAttributeValues: { ":pk": PK },
+    KeyConditionExpression: options.sortKeyPrefix
+      ? "PK = :pk AND begins_with(SK, :prefix)"
+      : "PK = :pk",
+    ExpressionAttributeValues: options.sortKeyPrefix
+      ? { ":pk": PK, ":prefix": options.sortKeyPrefix }
+      : { ":pk": PK },
     ScanIndexForward: options.ascending === true,
     ...(Number.isInteger(options.limit) && options.limit > 0
       ? { Limit: Math.min(options.limit, 100) }
