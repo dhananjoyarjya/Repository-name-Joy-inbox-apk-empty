@@ -2226,3 +2226,41 @@ html[data-theme="dark"] .app-shell [class*="border-gray-"] {
     transition-duration: 0.01ms !important;
   }
 }
+
+
+/* Conversation CRM workspace */
+.conversation-workspace {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: minmax(180px, 0.8fr) minmax(260px, 1.2fr);
+  gap: 12px;
+  padding: 10px 18px;
+  border-bottom: 1px solid var(--border, #e7e9ee);
+  background: var(--surface, #fff);
+  color: var(--text, #20232b);
+  max-height: 230px;
+  overflow-y: auto;
+}
+.workspace-controls, .workspace-notes { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.workspace-status { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted, #687080); }
+.workspace-status select { max-width: 135px; border: 1px solid var(--border, #dfe2e8); border-radius: 8px; padding: 6px 8px; background: var(--surface, #fff); color: inherit; }
+.workspace-tags > span, .workspace-notes-heading { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 650; color: var(--muted, #687080); }
+.workspace-tag-list { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.workspace-tag { display: inline-flex; align-items: center; gap: 4px; border-radius: 999px; padding: 3px 7px; background: var(--soft, #f0f2f6); font-size: 11px; }
+.workspace-tag button, .workspace-note button { display: inline-flex; border: 0; padding: 2px; background: transparent; color: inherit; cursor: pointer; }
+.workspace-tag-list input { min-width: 115px; max-width: 155px; border: 0; outline: 0; padding: 5px 2px; background: transparent; color: inherit; font: inherit; font-size: 11px; }
+.workspace-notes-heading span { border-radius: 999px; padding: 1px 6px; background: var(--soft, #f0f2f6); font-size: 10px; }
+.workspace-notes form { display: flex; align-items: stretch; gap: 6px; }
+.workspace-notes textarea { flex: 1; min-width: 0; resize: vertical; border: 1px solid var(--border, #dfe2e8); border-radius: 8px; padding: 7px 9px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 12px; }
+.workspace-notes form > button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; border: 0; border-radius: 8px; padding: 0 9px; background: var(--accent, #2563eb); color: white; font-size: 11px; font-weight: 650; cursor: pointer; }
+.workspace-notes form > button:disabled, .workspace-tag button:disabled, .workspace-note button:disabled { opacity: .45; cursor: not-allowed; }
+.workspace-note-list { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; }
+.workspace-note { position: relative; border-radius: 8px; padding: 6px 28px 6px 8px; background: var(--soft, #f6f7f9); }
+.workspace-note p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.workspace-note small { display: block; margin-top: 3px; color: var(--muted, #687080); font-size: 10px; }
+.workspace-note button { position: absolute; top: 5px; right: 5px; }
+.workspace-empty, .workspace-error { margin: 0; color: var(--muted, #687080); font-size: 11px; }
+.workspace-error { grid-column: 1 / -1; color: #b42318; }
+@media (max-width: 760px) {
+  .conversation-workspace { grid-template-columns: 1fr; gap: 9px; padding: 9px 12px; max-height: 260px; }
+}
