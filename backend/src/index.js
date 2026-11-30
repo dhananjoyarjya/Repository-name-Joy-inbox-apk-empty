@@ -1406,7 +1406,28 @@ exports.handler = async (event) => {
     }
   }
 
-  if (method === "GET" && path.endsWith("/customer/media")) {\n    try { return await retrieveCustomerMessageMedia(event); }\n    catch (error) { console.error("Retrieve customer media failed:", { message: error.message }); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer media could not be retrieved." }); }\n  }\n\n  if (method === "POST" && path.endsWith("/customer/send-media")) {\n    try { return await sendCustomerMediaMessage(event); }\n    catch (error) { console.error("Send customer media failed:", { message: error.message, statusCode: error.statusCode }); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer media could not be sent.", retryable: error.retryable ?? !error.definitive }); }\n  }\n\n  if (method === "POST" && path.endsWith("/customer/send")) {
+  if (method === "GET" && path.endsWith("/customer/media")) {
+    try { return await retrieveCustomerMessageMedia(event); }
+    catch (error) {
+      console.error("Retrieve customer media failed:", { message: error.message });
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer media could not be retrieved."
+      });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/send-media")) {
+    try { return await sendCustomerMediaMessage(event); }
+    catch (error) {
+      console.error("Send customer media failed:", { message: error.message, statusCode: error.statusCode });
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer media could not be sent.",
+        retryable: error.retryable ?? !error.definitive
+      });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/send")) {
     try { return await sendCustomerMessage(event); }
     catch (error) {
       console.error("Send customer message failed:", error);
