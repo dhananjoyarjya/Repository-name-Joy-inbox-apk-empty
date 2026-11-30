@@ -2288,3 +2288,20 @@ html[data-theme="dark"] .app-shell [class*="border-gray-"] {
 .analytics-card span { display: flex; align-items: center; gap: 6px; color: var(--muted, #687080); font-size: 11px; }
 .analytics-card strong { font-size: 23px; font-variant-numeric: tabular-nums; }
 @media (min-width: 1000px) { .analytics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+
+
+/* Incoming message automation builder */
+.automation-panel { padding: 16px; }
+.automation-panel > header h2 { display: flex; align-items: center; gap: 7px; margin: 2px 0 0; font-size: 19px; }
+.automation-form { display: grid; gap: 10px; margin: 14px 0; border: 1px solid var(--border, #e7e9ee); border-radius: 10px; padding: 12px; }
+.automation-form > label { display: grid; gap: 5px; color: var(--muted, #687080); font-size: 11px; }
+.automation-form input:not([type="checkbox"]), .automation-form select, .automation-form textarea { width: 100%; min-width: 0; border: 1px solid var(--border, #dfe2e8); border-radius: 7px; padding: 8px 9px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 12px; }
+.automation-enabled { display: flex !important; align-items: center; gap: 7px !important; }
+.automation-form-actions { display: flex; align-items: center; gap: 10px; }
+.automation-list { display: flex; flex-direction: column; gap: 7px; }
+.automation-row { display: flex; align-items: center; gap: 8px; border: 1px solid var(--border, #e7e9ee); border-radius: 9px; padding: 10px; }
+.automation-row > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
+.automation-row strong { font-size: 12px; }
+.automation-row small { color: var(--muted, #687080); font-size: 10px; overflow-wrap: anywhere; }
+.automation-on, .automation-off { width: fit-content; border-radius: 999px; padding: 2px 7px; background: #e7f6ec; color: #18733a; font-size: 10px; }
+.automation-off { background: var(--soft, #f0f2f6); color: var(--muted, #687080); }
