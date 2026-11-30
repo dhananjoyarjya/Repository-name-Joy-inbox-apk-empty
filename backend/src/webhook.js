@@ -2,7 +2,7 @@
 const { verifyMetaSignature, getRawBody } = require("./security");
 const { normalizePhoneNumber, sendWhatsAppText } = require("./whatsapp");
 const { downloadWhatsAppMedia } = require("./media");
-const { OWNER_UID } = require("./owner");
+const { OWNER_SUB } = require("./owner");
 const { getChat, findMessage, saveChat, saveMessageIfAbsent, getDeletedChat, updateMessageById, getSetting, getNamedRecord, saveNamedRecord } = require("./awsRepository");
 const { sendIncomingTextNotification } = require("./push");
 
@@ -76,14 +76,14 @@ async function saveIncomingMessage(message, contactName) {
 
   const timestamp = message.timestamp ? new Date(Number(message.timestamp) * 1000) : new Date();
   if (Number.isNaN(timestamp.getTime())) return false;
-  const existingMessage = await findMessage(OWNER_UID, phone, messageId);
+  const existingMessage = await findMessage(OWNER_SUB, phone, messageId);
   if (existingMessage) return false;
 
-  const deletion = await getDeletedChat(OWNER_UID, phone);
+  const deletion = await getDeletedChat(OWNER_SUB, phone);
   if (shouldSuppressInbound({ exists: Boolean(deletion), data: () => deletion || {} }, timestamp)) return false;
 
   const contextMessageId = typeof message.context?.id === "string" && /^[A-Za-z0-9._:-]{1,256}$/.test(message.context.id) ? message.context.id : "";
-  const contextMessageData = contextMessageId ? await findMessage(OWNER_UID, phone, contextMessageId) : null;
+  const contextMessageData = contextMessageId ? await findMessage(OWNER_SUB, phone, contextMessageId) : null;
   const mediaMessage = message[message.type] || {};
   const text = message.type === "text"
     ? String(message.text?.body || "")
@@ -109,11 +109,11 @@ async function saveIncomingMessage(message, contactName) {
       replyToMessageType: String(contextMessageData?.type || "unknown")
     } : {})
   };
-  const saved = await saveMessageIfAbsent(OWNER_UID, phone, messageRecord);
+  const saved = await saveMessageIfAbsent(OWNER_SUB, phone, messageRecord);
   if (!saved.created) return false;
 
-  const previousChat = await getChat(OWNER_UID, phone);
-  await saveChat(OWNER_UID, phone, {
+  const previousChat = await getChat(OWNER_SUB, phone);
+  await saveChat(OWNER_SUB, phone, {
     customerPhone: phone, customerName: contactName || phone, lastMessage: text,
     lastMessageAt: timestamp.toISOString(), lastMessageDirection: "incoming",
     unreadCount: Number(previousChat?.unreadCount || 0) + 1,
@@ -121,8 +121,8 @@ async function saveIncomingMessage(message, contactName) {
   });
 
   try {
-    const existingContact = await getNamedRecord(OWNER_UID, "CONTACT", phone);
-    await saveNamedRecord(OWNER_UID, "CONTACT", phone, {
+    const existingContact = await getNamedRecord(OWNER_SUB, "CONTACT", phone);
+    await saveNamedRecord(OWNER_SUB, "CONTACT", phone, {
       phone: "+" + phone, phoneId: phone,
       name: existingContact?.name || contactName || "+" + phone,
       email: existingContact?.email || "", notes: existingContact?.notes || "",
@@ -135,27 +135,27 @@ async function saveIncomingMessage(message, contactName) {
 }
 
 async function maybeSendGreeting(phone, inboundMessage) {
-  const settings = await getSetting(OWNER_UID, "greeting");
+  const settings = await getSetting(OWNER_SUB, "greeting");
   const greetingText = String(settings.text || "").trim();
   if (!settings.enabled || !greetingText || greetingText.length > 1024) return;
 
   const inboundTime = Number(inboundMessage.timestamp) ? new Date(Number(inboundMessage.timestamp) * 1000) : new Date();
   const isWithinServiceWindow = inboundTime.getTime() <= Date.now() + 5 * 60 * 1000 && Date.now() - inboundTime.getTime() < 24 * 60 * 60 * 1000;
-  const chat = await getChat(OWNER_UID, phone);
+  const chat = await getChat(OWNER_SUB, phone);
   if (!chat || chat.greetingAttemptedFor) return;
   const claimed = { greetingAttemptedFor: inboundMessage.id, greetingStatus: isWithinServiceWindow ? "sending" : "outside_service_window", greetingAttemptedAt: new Date().toISOString(), greetingLastError: isWithinServiceWindow ? null : "Greeting was not sent: the inbound message is outside the 24-hour service window." };
-  await saveChat(OWNER_UID, phone, claimed);
+  await saveChat(OWNER_SUB, phone, claimed);
   if (!isWithinServiceWindow) return;
 
   try {
     const result = await sendWhatsAppText(phone, greetingText);
     const timestamp = new Date();
-    await saveMessage(OWNER_UID, phone, { messageId: result.messageId, chatId: phone, direction: "outgoing", type: "text", text: greetingText, timestamp, status: "sent", source: "greeting", sender: "owner" });
-    await saveChat(OWNER_UID, phone, { greetingStatus: "sent", greetingSentAt: timestamp.toISOString(), greetingLastError: null, lastMessage: greetingText, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
+    await saveMessage(OWNER_SUB, phone, { messageId: result.messageId, chatId: phone, direction: "outgoing", type: "text", text: greetingText, timestamp, status: "sent", source: "greeting", sender: "owner" });
+    await saveChat(OWNER_SUB, phone, { greetingStatus: "sent", greetingSentAt: timestamp.toISOString(), greetingLastError: null, lastMessage: greetingText, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
   } catch (error) {
     const message = String(error?.message || "Greeting could not be sent.").slice(0, 300);
     console.error("Greeting send failed:", message);
-    await saveChat(OWNER_UID, phone, { greetingStatus: "failed", greetingLastError: message, greetingFailedAt: new Date().toISOString() });
+    await saveChat(OWNER_SUB, phone, { greetingStatus: "failed", greetingLastError: message, greetingFailedAt: new Date().toISOString() });
   }
 }
 
@@ -164,11 +164,11 @@ async function updateMessageStatus(status) {
   const recipient = normalizePhoneNumber(status.recipient_id);
   const nextStatus = status.status;
   if (!messageId || !recipient || !["sent", "delivered", "read", "failed"].includes(nextStatus)) return;
-  const current = await findMessage(OWNER_UID, recipient, messageId);
+  const current = await findMessage(OWNER_SUB, recipient, messageId);
   if (!current) return;
   const rank = { failed: 0, sending: 0, sent: 1, delivered: 2, read: 3 };
   if (rank[nextStatus] <= (rank[current.status] ?? -1)) return;
-  await updateMessageById(OWNER_UID, recipient, messageId, { status: nextStatus, statusUpdatedAt: new Date().toISOString() });
+  await updateMessageById(OWNER_SUB, recipient, messageId, { status: nextStatus, statusUpdatedAt: new Date().toISOString() });
 }
 
 async function processWebhookPayload(payload) {
