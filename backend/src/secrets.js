@@ -69,6 +69,26 @@ async function createWhatsAppCredentialSecret(input, options = {}) {
   return { arn: result.ARN, name };
 }
 
+async function getMetaAppSecret(options = {}) {
+  const secretArn = process.env.META_APP_SECRET_ARN;
+  if (typeof secretArn !== "string" ||
+      !/^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$/.test(secretArn)) {
+    const error = new Error("Meta app secret is not configured in AWS Secrets Manager.");
+    error.statusCode = 503;
+    throw error;
+  }
+  const result = await (options.client || getSecretsClient()).send(
+    new GetSecretValueCommand({ SecretId: secretArn })
+  );
+  if (typeof result.SecretString !== "string") throw new Error("Meta app secret must use SecretString.");
+  let value = result.SecretString;
+  try { value = JSON.parse(value).appSecret; } catch { /* allow plain secret value */ }
+  if (typeof value !== "string" || value.length < 16 || value.length > 512) {
+    throw new Error("Meta app secret stored in Secrets Manager is invalid.");
+  }
+  return value;
+}
+
 async function getWhatsAppCredentials(numberRecord, options = {}) {
   if (!numberRecord || numberRecord.status !== "active" ||
       typeof numberRecord.credentialSecretArn !== "string" ||
@@ -89,5 +109,6 @@ module.exports = {
   parseWhatsAppSecret,
   validateCredentialInput,
   createWhatsAppCredentialSecret,
+  getMetaAppSecret,
   getWhatsAppCredentials
 };
