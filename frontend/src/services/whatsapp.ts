@@ -424,8 +424,8 @@ export async function getWhatsAppConnectionStatus() {
       verifiedName?: string;
       error?: { code: string | number; subcode?: string | number | null; message: string };
     };
-    firestore: { connected: boolean; error?: string };
-    mediaStorage: { configured: boolean };
+    database: { connected: boolean; error?: string };
+    mediaStorage: { configured: boolean; provider?: string };
     checkedAt: string;
   };
 }
