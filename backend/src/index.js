@@ -31,6 +31,7 @@ const { getWorkspaceForUser, getSubscriptionStatus, isSubscriptionEntitled } = r
 const { getWhatsAppNumber, listWhatsAppNumbersForWorkspace } = require("./whatsapp-registry");
 const { getWhatsAppCredentials } = require("./secrets");
 const { connectCustomerWhatsApp } = require("./meta-onboarding");
+const { listWhatsAppTemplates } = require("./meta-templates");
 const { createWorkspaceChatStore } = require("./workspace-chat-store");
 const { getDocumentClient: getWorkspaceDocumentClient } = require("./dynamodb");
 const { getTableName: getWorkspaceTableName } = require("./dynamodb");
@@ -1207,6 +1208,33 @@ async function retrieveCustomerMessageMedia(event) {
   return jsonResponse(event, 200, media);
 }
 
+async function getCustomerTemplates(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const phoneNumberId = event.queryStringParameters?.phoneNumberId;
+  if (typeof phoneNumberId !== "string" || !/^\d{5,32}$/.test(phoneNumberId)) {
+    return jsonResponse(event, 400, { error: "A valid phoneNumberId query parameter is required." });
+  }
+  const number = await getWhatsAppNumber(phoneNumberId);
+  if (!number || number.workspaceId !== workspace.workspaceId) {
+    return jsonResponse(event, 404, { error: "WhatsApp number was not found in this workspace." });
+  }
+  if (!number.businessAccountId) {
+    return jsonResponse(event, 409, { error: "WhatsApp Business Account ID is not available for this number." });
+  }
+  const credentials = await getWhatsAppCredentials(number);
+  const templates = await listWhatsAppTemplates({
+    businessAccountId: number.businessAccountId,
+    accessToken: credentials.accessToken
+  });
+  return jsonResponse(event, 200, {
+    phoneNumberId,
+    businessAccountId: number.businessAccountId,
+    templates
+  });
+}
+
 async function getCustomerSubscription(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -1638,6 +1666,16 @@ exports.handler = async (event) => {
       console.error("Load customer messages failed:", error);
       return jsonResponse(event, error.statusCode || 500, {
         error: error.statusCode ? error.message : "Customer messages could not be loaded."
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/templates")) {
+    try { return await getCustomerTemplates(event); }
+    catch (error) {
+      console.error("Load customer WhatsApp templates failed:", { message: error.message, statusCode: error.statusCode, metaCode: error.metaCode });
+      return jsonResponse(event, error.statusCode || 502, {
+        error: error.statusCode ? error.message : "WhatsApp templates could not be loaded."
       });
     }
   }
