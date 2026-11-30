@@ -112,6 +112,20 @@ async function updateSendRequest(ownerId, chatId, clientMessageId, fields) {
   await updateRecord(ownerPartition(ownerId), sendRequestSortKey(chatId, clientMessageId), fields);
 }
 
+async function updateChatFields(ownerId, chatId, fields) {
+  const current = await getChat(ownerId, chatId);
+  if (!current) return false;
+  await updateRecord(current.PK, current.SK, fields);
+  return true;
+}
+
+async function deleteMessageById(ownerId, chatId, messageId) {
+  const found = await findMessage(ownerId, chatId, messageId);
+  if (!found) return null;
+  await deleteRecord(found.PK, found.SK);
+  return found;
+}
+
 async function removeChat(ownerId, chatId) {
   const partition = ownerPartition(ownerId);
   const chat = await getChat(ownerId, chatId);
@@ -124,4 +138,4 @@ async function removeChat(ownerId, chatId) {
   } while (cursor);
 }
 
-module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, removeChat };
+module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, updateChatFields, deleteMessageById, removeChat };
