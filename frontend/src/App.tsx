@@ -5,6 +5,8 @@ import { AuthProvider } from "./context/AuthContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
+import SubscriptionPage from "./pages/SubscriptionPage";
+import SubscriptionGate from "./components/SubscriptionGate";
 
 export default function App() {
   useEffect(() => {
@@ -30,7 +32,8 @@ export default function App() {
           <Route path="/login" element={<Login />} />
 
           <Route element={<ProtectedRoute />}>
-            <Route path="/" element={<Dashboard />} />
+            <Route path="/plans" element={<SubscriptionPage />} />
+            <Route path="/" element={<SubscriptionGate><Dashboard /></SubscriptionGate>} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />
