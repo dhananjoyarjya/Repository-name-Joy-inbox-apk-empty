@@ -20,6 +20,7 @@ import {
   CircleX,
   Copy,
   Forward,
+  FileText,
   Inbox,
   Loader2,
   LogOut,
@@ -76,9 +77,10 @@ import {
 } from "../services/whatsapp";
 import { mergeChatMessages } from "../services/messageReconciliation";
 import QuickReplies from "../components/QuickReplies";
+import WhatsAppTemplatesPanel from "../components/WhatsAppTemplatesPanel";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
 
-type View = "chats" | "contacts" | "replies" | "archived" | "settings";
+type View = "chats" | "contacts" | "replies" | "templates" | "archived" | "settings";
 type ChatFilter = "all" | "unread" | "pinned";
 type Theme = "light" | "dark" | "system";
 type ContactRequest = { name: string; phone: string };
@@ -1781,6 +1783,7 @@ export default function Dashboard() {
     { key: "chats", label: "Chats", icon: Inbox },
     { key: "contacts", label: "Contacts", icon: ContactRound },
     { key: "replies", label: "Quick replies", icon: MessageSquareText },
+    { key: "templates", label: "Templates", icon: FileText },
     { key: "archived", label: "Archived", icon: Archive },
     { key: "settings", label: "Settings", icon: Settings },
   ];
@@ -1837,7 +1840,7 @@ export default function Dashboard() {
             <div>
               <p className="eyebrow">Made by Dhananjoy</p>
               <h1>
-                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : "Settings"}
+                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : view === "templates" ? "Templates" : "Settings"}
               </h1>
             </div>
             <span className={`connection-indicator ${listError ? "offline" : ""}`} title="Conversation updates use a Firestore listener">
