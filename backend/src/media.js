@@ -1,3 +1,4 @@
+const { putMediaObject, deleteMediaObject, createMediaDownloadUrl } = require("./awsStorage");
 const GRAPH_API_VERSION = process.env.GRAPH_API_VERSION || "v26.0";
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 const MAX_INCOMING_BYTES = 16 * 1024 * 1024;
@@ -21,20 +22,6 @@ const SUPPORTED_MEDIA_TYPES = new Set([
   "application/vnd.ms-powerpoint",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 ]);
-
-function getStorageBucket() {
-  const bucketName =
-    process.env.FIREBASE_STORAGE_BUCKET ||
-    process.env.VITE_FIREBASE_STORAGE_BUCKET;
-
-  if (!bucketName) {
-    throw new Error("FIREBASE_STORAGE_BUCKET is not configured.");
-  }
-
-  return require("firebase-admin/storage")
-    .getStorage()
-    .bucket(bucketName);
-}
 
 function safeObjectId(value) {
   return String(value || "").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 180);
@@ -99,27 +86,12 @@ function validateMediaContent(mimeType, buffer) {
 async function saveMessageMedia(chatId, messageId, buffer, mimeType, filename) {
   const safeChatId = safeObjectId(chatId);
   const safeMessageId = safeObjectId(messageId);
-
-  if (!safeChatId || !safeMessageId) {
-    throw new Error("A valid chat and message ID are required for media storage.");
-  }
-
+  if (!safeChatId || !safeMessageId) throw new Error("A valid chat and message ID are required for media storage.");
   const normalizedType = validateMedia(mimeType, buffer.length, MAX_INCOMING_BYTES);
   validateMediaContent(normalizedType, buffer);
-  const storagePath = `messages/${safeChatId}/${safeMessageId}`;
-  const file = getStorageBucket().file(storagePath);
-
-  await file.save(buffer, {
-    resumable: false,
-    metadata: {
-      contentType: normalizedType,
-      metadata: {
-        originalName: String(filename || "").slice(0, 180)
-      }
-    }
-  });
-
-  return { storagePath, mimeType: normalizedType, size: buffer.length };
+  const storagePath = "messages/" + safeChatId + "/" + safeMessageId;
+  const stored = await putMediaObject({ key: storagePath, buffer, contentType: normalizedType, filename });
+  return stored;
 }
 
 async function downloadWhatsAppMedia(mediaId, chatId, messageId, filename) {
@@ -185,33 +157,14 @@ async function downloadWhatsAppMedia(mediaId, chatId, messageId, filename) {
 }
 
 async function deleteMessageMedia(storagePath) {
-  if (
-    typeof storagePath !== "string" ||
-    !/^messages\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)
-  ) {
-    return;
-  }
-  await getStorageBucket().file(storagePath).delete({ ignoreNotFound: true });
+  if (typeof storagePath !== "string" || !/^messages\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) return;
+  await deleteMediaObject(storagePath);
 }
 
 async function getSignedMediaUrl(storagePath) {
-  if (
-    typeof storagePath !== "string" ||
-    !/^messages\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)
-  ) {
-    throw new Error("Media reference is invalid.");
-  }
-  const file = getStorageBucket().file(storagePath);
-  const [exists] = await file.exists();
-  if (!exists) return null;
-
-  const expiresAt = Date.now() + 5 * 60 * 1000;
-  const [url] = await file.getSignedUrl({
-    action: "read",
-    expires: expiresAt
-  });
-
-  return { url, expiresAt };
+  if (typeof storagePath !== "string" || !/^messages\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) throw new Error("Media reference is invalid.");
+  const signed = await createMediaDownloadUrl({ userId: "joy-inbox", key: storagePath });
+  return { url: signed.downloadUrl, expiresAt: Date.now() + signed.expiresIn * 1000 };
 }
 
 async function uploadWhatsAppMedia(buffer, mimeType, filename) {
