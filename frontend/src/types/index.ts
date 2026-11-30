@@ -10,6 +10,8 @@ export interface Chat {
   unreadCount: number;
   pinned: boolean;
   archived: boolean;
+  status?: "open" | "pending" | "resolved";
+  tags?: string[];
   lastMessageDirection?: "incoming" | "outgoing";
   greetingStatus?: "sending" | "sent" | "failed" | "outside_service_window";
   greetingLastError?: string | null;
