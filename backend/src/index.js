@@ -577,31 +577,15 @@ async function sendMediaMessage(event) {
 }
 
 async function retrieveMessageMedia(event) {
-  await authenticateOwner(event);
+  const owner = await authenticateOwner(event);
   const params = event.queryStringParameters || {};
   const chatId = normalizePhoneNumber(params.chatId);
   const messageId = String(params.messageId || "");
-  if (
-    !/^\d{6,20}$/.test(chatId) ||
-    !/^[a-zA-Z0-9_-]{1,180}$/.test(messageId)
-  ) {
-    return jsonResponse(event, 400, { error: "Valid chatId and messageId are required." });
-  }
-
-  const messageRef = getDb()
-    .collection("chats")
-    .doc(chatId)
-    .collection("messages")
-    .doc(messageId);
-  const snapshot = await messageRef.get();
-  if (!snapshot.exists || !snapshot.data().mediaStoragePath) {
-    return jsonResponse(event, 404, { error: "Media is not available for this message." });
-  }
-
-  const media = await getSignedMediaUrl(snapshot.data().mediaStoragePath);
-  if (!media) {
-    return jsonResponse(event, 404, { error: "Stored media could not be found." });
-  }
+  if (!/^\d{6,20}$/.test(chatId) || !/^[a-zA-Z0-9_-]{1,180}$/.test(messageId)) return jsonResponse(event, 400, { error: "Valid chatId and messageId are required." });
+  const message = await findMessage(owner.uid || owner.sub, chatId, messageId);
+  if (!message || !message.mediaStoragePath) return jsonResponse(event, 404, { error: "Media is not available for this message." });
+  const media = await getSignedMediaUrl(message.mediaStoragePath);
+  if (!media) return jsonResponse(event, 404, { error: "Stored media could not be found." });
   return jsonResponse(event, 200, media);
 }
 
