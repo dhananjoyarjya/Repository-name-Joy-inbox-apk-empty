@@ -930,6 +930,50 @@ async function removeCustomerContact(event) {
   return jsonResponse(event, 200, { success: true });
 }
 
+async function updateCustomerMessageState(event) {
+  const customer = await authenticateCustomer(event), workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body; try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 3 ||
+      typeof body.chatId !== "string" || !/^\+?\d{6,20}$/.test(body.chatId) ||
+      typeof body.messageId !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(body.messageId) || typeof body.pinned !== "boolean")
+    return jsonResponse(event, 400, { error: "Valid chatId, messageId and pinned fields are required." });
+  const found = await workspaceChatStore.updateMessageState(workspace.workspaceId, normalizePhoneNumber(body.chatId), body.messageId, body.pinned);
+  return found ? jsonResponse(event, 200, { success: true }) : jsonResponse(event, 404, { error: "Message was not found." });
+}
+async function deleteCustomerMessages(event) {
+  const customer = await authenticateCustomer(event), workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body; try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 2 ||
+      typeof body.chatId !== "string" || !/^\+?\d{6,20}$/.test(body.chatId) || !Array.isArray(body.messageIds) ||
+      body.messageIds.length < 1 || body.messageIds.length > 50 || body.messageIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(id)) ||
+      new Set(body.messageIds).size !== body.messageIds.length)
+    return jsonResponse(event, 400, { error: "Provide a valid chat ID and 1 to 50 unique message IDs." });
+  const result = await workspaceChatStore.deleteMessages(workspace.workspaceId, normalizePhoneNumber(body.chatId), body.messageIds);
+  for (const path of result.mediaPaths) { try { await deleteMessageMedia(path); } catch (error) { console.error("Customer message media cleanup failed:", error); } }
+  return jsonResponse(event, 200, { success: true, deletedMessageIds: result.deletedMessageIds });
+}
+async function deleteCustomerChats(event) {
+  const customer = await authenticateCustomer(event), workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body; try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      !Array.isArray(body.chatIds) || body.chatIds.length < 1 || body.chatIds.length > 50 ||
+      body.chatIds.some(id => typeof id !== "string" || !/^\+?\d{6,20}$/.test(id)) || new Set(body.chatIds).size !== body.chatIds.length)
+    return jsonResponse(event, 400, { error: "Provide 1 to 50 unique valid conversation IDs." });
+  const deletedChatIds = [], errors = [];
+  for (const rawId of body.chatIds) {
+    const chatId = normalizePhoneNumber(rawId);
+    try {
+      const result = await workspaceChatStore.deleteChat(workspace.workspaceId, chatId);
+      deletedChatIds.push(chatId);
+      for (const path of result.mediaPaths) { try { await deleteMessageMedia(path); } catch (error) { console.error("Customer chat media cleanup failed:", error); } }
+    } catch (error) { console.error("Customer chat deletion failed:", error); errors.push({ chatId, error: "Conversation could not be deleted." }); }
+  }
+  return jsonResponse(event, errors.length ? 207 : 200, { deletedChatIds, errors });
+}
+
 async function updateCustomerChatState(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -1570,6 +1614,18 @@ exports.handler = async (event) => {
     catch (error) { console.error("Delete customer Quick Reply failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick Reply could not be deleted." }); }
   }
 
+  if (method === "POST" && path.endsWith("/customer/message-state")) {
+    try { return await updateCustomerMessageState(event); }
+    catch (error) { console.error("Update customer message state failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Message could not be updated." }); }
+  }
+  if (method === "POST" && path.endsWith("/customer/delete-messages")) {
+    try { return await deleteCustomerMessages(event); }
+    catch (error) { console.error("Delete customer messages failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Messages could not be deleted." }); }
+  }
+  if (method === "POST" && path.endsWith("/customer/delete-chats")) {
+    try { return await deleteCustomerChats(event); }
+    catch (error) { console.error("Delete customer chats failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Conversations could not be deleted." }); }
+  }
   if (method === "POST" && path.endsWith("/customer/chat-state")) {
     try { return await updateCustomerChatState(event); }
     catch (error) { console.error("Update customer chat state failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Conversation could not be updated." }); }
