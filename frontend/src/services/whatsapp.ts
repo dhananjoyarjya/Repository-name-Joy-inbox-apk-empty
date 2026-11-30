@@ -420,7 +420,7 @@ export async function getWhatsAppMediaUrl(chatId: string, messageId: string) {
   const idToken = await getIdToken();
   const query = new URLSearchParams({ chatId, messageId });
   const response = await fetch(
-    `${API_URL.replace(/\/$/, "")}/media?${query}`,
+    `${API_URL.replace(/\/$/, "")}/customer/media?${query}`,
     { headers: { Authorization: `Bearer ${idToken}` } }
   );
   const result = await response.json().catch(() => ({}));
