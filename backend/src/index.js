@@ -136,6 +136,10 @@ function requireOwnerRole(owner) {
   if (owner.role !== "owner") { const error = new Error("Only the workspace owner can manage team members."); error.statusCode = 403; throw error; }
 }
 
+function requireAdminRole(owner) {
+  if (!["owner", "admin"].includes(owner.role)) { const error = new Error("An admin role is required for this action."); error.statusCode = 403; throw error; }
+}
+
 function decodePageCursor(value) {
   if (!value) return undefined;
   if (typeof value !== "string" || value.length > 4096) { const error = new Error("Invalid pagination cursor."); error.statusCode = 400; throw error; }
@@ -642,6 +646,7 @@ async function deactivateTeamMember(event) {
 
 async function getWorkflows(event) {
   const owner = await authenticateOwner(event);
+  requireAdminRole(owner);
   const page = await listNamedRecords(owner.uid || owner.sub, "WORKFLOW", { limit: 100, ascending: false });
   const workflows = page.items
     .map(({ PK, SK, entityType, ...item }) => item)
@@ -651,6 +656,7 @@ async function getWorkflows(event) {
 
 async function saveWorkflow(event) {
   const owner = await authenticateOwner(event);
+  requireAdminRole(owner);
   const body = parseBody(event);
   if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "An automation workflow is required." });
   const id = body.workflowId ? String(body.workflowId) : crypto.randomUUID();
@@ -674,6 +680,7 @@ async function saveWorkflow(event) {
 
 async function deleteWorkflow(event) {
   const owner = await authenticateOwner(event);
+  requireAdminRole(owner);
   const body = parseBody(event);
   if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "A workflow deletion request is required." });
   const id = String(body.workflowId || "");
@@ -849,12 +856,14 @@ async function getConnectionStatus(event) {
 
 async function getGreetingSettings(event) {
   const owner = await authenticateOwner(event);
+  requireAdminRole(owner);
   const data = await getSetting(owner.uid || owner.sub, "greeting");
   return jsonResponse(event, 200, { enabled: Boolean(data?.enabled), text: String(data?.text || ""), trigger: "first_inbound" });
 }
 
 async function saveGreetingSettings(event) {
   const owner = await authenticateOwner(event);
+  requireAdminRole(owner);
   const body = parseBody(event);
   if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.enabled !== "boolean" || typeof body.text !== "string") {
     return jsonResponse(event, 400, { error: "Greeting enabled state and text are required." });
