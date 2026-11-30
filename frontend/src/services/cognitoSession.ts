@@ -1,7 +1,6 @@
 const COGNITO_DOMAIN = import.meta.env.VITE_COGNITO_DOMAIN || "https://ap-south-1lgkttd04s.auth.ap-south-1.amazoncognito.com";
 const COGNITO_CLIENT_ID = import.meta.env.VITE_COGNITO_APP_CLIENT_ID || "79jc22fi35794gtpjjis6lh3k";
 const REDIRECT_URI = import.meta.env.VITE_COGNITO_REDIRECT_URI || "https://joy-inbox-apk-empty.pages.dev";
-const OWNER_SUB = import.meta.env.VITE_COGNITO_OWNER_SUB || "9113ad9a-50b1-703d-cbda-b97bfafa3eaf";
 
 const SESSION_KEY = "joy-inbox-cognito-session";
 const STATE_KEY = "joy-inbox-cognito-state";
@@ -43,7 +42,7 @@ function decodeClaims(token: string): TokenClaims {
 
 function validateIdToken(token: string, expectedNonce?: string): TokenClaims {
   const claims = decodeClaims(token);
-  if (claims.aud !== COGNITO_CLIENT_ID || claims.sub !== OWNER_SUB || claims.exp <= Math.floor(Date.now() / 1000)) {
+  if (claims.aud !== COGNITO_CLIENT_ID || typeof claims.sub !== "string" || !claims.sub || claims.exp <= Math.floor(Date.now() / 1000)) {
     throw new Error("This Cognito account is not authorized for Joy Inbox.");
   }
   if (expectedNonce && claims.nonce !== expectedNonce) {
@@ -59,7 +58,7 @@ function readSession(): CognitoSession | null {
     const session = JSON.parse(raw) as CognitoSession;
     if (!session.idToken || !session.accessToken || !session.expiresAt) return null;
     const claims = decodeClaims(session.idToken);
-    if (claims.aud !== COGNITO_CLIENT_ID || claims.sub !== OWNER_SUB) throw new Error("Unexpected Cognito account.");
+    if (claims.aud !== COGNITO_CLIENT_ID || typeof claims.sub !== "string" || !claims.sub) throw new Error("Unexpected Cognito account.");
     return session;
   } catch {
     sessionStorage.removeItem(SESSION_KEY);
@@ -85,7 +84,7 @@ async function sha256Base64Url(value: string): Promise<string> {
   return btoa(String.fromCharCode(...new Uint8Array(digest))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
 }
 
-export async function startCognitoLogin(): Promise<void> {
+async function startCognitoAuthorization(path: "/oauth2/authorize" | "/signup"): Promise<void> {
   const verifier = randomUrlSafe(64);
   const state = randomUrlSafe(32);
   const nonce = randomUrlSafe(32);
@@ -93,7 +92,7 @@ export async function startCognitoLogin(): Promise<void> {
   sessionStorage.setItem(STATE_KEY, state);
   sessionStorage.setItem(NONCE_KEY, nonce);
   const challenge = await sha256Base64Url(verifier);
-  const url = new URL(COGNITO_DOMAIN + "/oauth2/authorize");
+  const url = new URL(COGNITO_DOMAIN + path);
   url.search = new URLSearchParams({
     response_type: "code",
     client_id: COGNITO_CLIENT_ID,
@@ -105,6 +104,14 @@ export async function startCognitoLogin(): Promise<void> {
     code_challenge_method: "S256",
   }).toString();
   window.location.assign(url.toString());
+}
+
+export async function startCognitoLogin(): Promise<void> {
+  await startCognitoAuthorization("/oauth2/authorize");
+}
+
+export async function startCognitoSignup(): Promise<void> {
+  await startCognitoAuthorization("/signup");
 }
 
 export async function completeCognitoCallback(): Promise<void> {
