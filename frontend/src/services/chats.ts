@@ -40,13 +40,13 @@ function listen<T>(load: () => Promise<T>, onValue: (value: T) => void, onError?
 }
 
 export async function getChatById(chatId: string): Promise<Chat | null> {
-  if (!/^\\d{6,20}$/.test(chatId)) return null;
+  if (!/^\d{6,20}$/.test(chatId)) return null;
   try { const result = await requestAws<{ chat: Chat }>("/chat?chatId=" + encodeURIComponent(chatId)); return result.chat || null; }
   catch (error) { if (error instanceof Error && error.message.includes("not found")) return null; throw error; }
 }
 
 export async function getWhatsAppMessage(chatId: string, messageId: string): Promise<ChatMessage | null> {
-  if (!/^\\d{6,20}$/.test(chatId) || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) return null;
+  if (!/^\d{6,20}$/.test(chatId) || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) return null;
   try { const query = new URLSearchParams({ chatId, messageId }); const result = await requestAws<{ message: ChatMessage }>("/message?" + query.toString()); return result.message || null; }
   catch (error) { if (error instanceof Error && error.message.includes("not found")) return null; throw error; }
 }
