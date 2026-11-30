@@ -1,5 +1,5 @@
 const {
-  GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand, DeleteCommand
+  GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand, DeleteCommand, BatchWriteCommand
 } = require("@aws-sdk/lib-dynamodb");
 const {
   workspaceChatKey, workspaceMessageKey, workspaceOwnerIndexKey
@@ -164,6 +164,52 @@ function createWorkspaceChatStore({ client, tableName }) {
         ...(nextKey ? { ExclusiveStartKey: nextKey } : {})
       }));
       return { items: result.Items || [], nextKey: result.LastEvaluatedKey || null };
+    },
+    async updateMessageState(workspaceId, chatId, messageId, pinned) {
+      const message = await this.getMessage(workspaceId, chatId, messageId);
+      if (!message) return false;
+      await client.send(new UpdateCommand({
+        TableName: table, Key: { PK: message.PK, SK: message.SK },
+        UpdateExpression: "SET pinned = :pinned, pinnedAt = :pinnedAt",
+        ConditionExpression: "workspaceId = :workspace AND entityType = :entity",
+        ExpressionAttributeValues: { ":pinned": pinned, ":pinnedAt": pinned ? new Date().toISOString() : null, ":workspace": workspaceId, ":entity": "WORKSPACE_MESSAGE" }
+      }));
+      return true;
+    },
+    async deleteMessages(workspaceId, chatId, messageIds) {
+      const wanted = new Set(messageIds), key = workspaceChatKey(workspaceId, chatId);
+      let cursor, deleted = [], mediaPaths = [];
+      do {
+        const result = await client.send(new QueryCommand({
+          TableName: table, KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+          ExpressionAttributeValues: { ":pk": key.PK, ":prefix": "MESSAGE#" },
+          ...(cursor ? { ExclusiveStartKey: cursor } : {})
+        }));
+        for (const item of (result.Items || []).filter(x => wanted.has(x.messageId))) {
+          deleted.push(item.messageId);
+          if (typeof item.mediaStoragePath === "string") mediaPaths.push(item.mediaStoragePath);
+          await client.send(new DeleteCommand({ TableName: table, Key: { PK: item.PK, SK: item.SK }, ConditionExpression: "workspaceId = :workspace", ExpressionAttributeValues: { ":workspace": workspaceId } }));
+        }
+        cursor = result.LastEvaluatedKey;
+      } while (cursor && deleted.length < wanted.size);
+      return { deletedMessageIds: deleted, mediaPaths };
+    },
+    async deleteChat(workspaceId, chatId) {
+      const key = workspaceChatKey(workspaceId, chatId);
+      let cursor, mediaPaths = [], deletedItems = 0;
+      do {
+        const result = await client.send(new QueryCommand({ TableName: table, KeyConditionExpression: "PK = :pk", ExpressionAttributeValues: { ":pk": key.PK }, ...(cursor ? { ExclusiveStartKey: cursor } : {}) }));
+        const items = result.Items || [];
+        for (let i = 0; i < items.length; i += 25) {
+          const batch = items.slice(i, i + 25);
+          for (const item of batch) if (typeof item.mediaStoragePath === "string") mediaPaths.push(item.mediaStoragePath);
+          await client.send(new BatchWriteCommand({ RequestItems: { [table]: batch.map(item => ({ DeleteRequest: { Key: { PK: item.PK, SK: item.SK } } })) } }));
+          deletedItems += batch.length;
+        }
+        cursor = result.LastEvaluatedKey;
+      } while (cursor);
+      await client.send(new DeleteCommand({ TableName: table, Key: workspaceOwnerIndexKey(workspaceId, chatId), ConditionExpression: "workspaceId = :workspace AND entityType = :entity", ExpressionAttributeValues: { ":workspace": workspaceId, ":entity": "WORKSPACE_CHAT_INDEX" } }));
+      return { deletedItems, mediaPaths };
     },
     async listChats(workspaceId, { limit = 50, nextKey } = {}) {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
