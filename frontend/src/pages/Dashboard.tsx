@@ -40,7 +40,7 @@ import {
   X,
 } from "lucide-react";
 import { MotionConfig, motion } from "framer-motion";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import MessageMedia from "../components/MessageMedia";
 import ContactsPanel from "../components/ContactsPanel";
 import { useAuth } from "../context/AuthContext";
@@ -1986,6 +1986,7 @@ export default function Dashboard() {
                 <p className="helper-text">Enable push notifications to receive new incoming WhatsApp text messages while Joy Inbox is in the background. Browser and Android notification settings control sound.</p>
                 {notificationError && <p className="contacts-error" role="alert">{notificationError}</p>}
                 <p className="settings-section-title">Connection</p>
+                <Link to="/connect-whatsapp" className="connection-check-button">Connect your WhatsApp Business number</Link>
                 <button type="button" className="connection-check-button" onClick={checkConnection} disabled={checkingConnection}>
                   {checkingConnection ? <Loader2 className="spin" size={16} /> : <RefreshCw size={16} />}
                   {checkingConnection ? "Checking…" : "Check connections"}
