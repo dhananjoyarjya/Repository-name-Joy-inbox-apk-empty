@@ -8,7 +8,6 @@ const requiredConfig = {
   VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
   VITE_FIREBASE_AUTH_DOMAIN: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
   VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  VITE_FIREBASE_STORAGE_BUCKET: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   VITE_FIREBASE_MESSAGING_SENDER_ID:
     import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
   VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID,
@@ -52,7 +51,7 @@ if (missingConfig.length > 0) {
     .catch((error: unknown) => {
       console.error("JOY INBOX startup failed:", error);
       renderStartupError(
-        "The app failed while loading Firebase or its startup modules. Check the browser console and confirm the Firebase configuration is valid."
+        "The app failed while loading its startup modules. Check the browser console and confirm Cognito and Firebase Messaging configuration."
       );
     });
 }

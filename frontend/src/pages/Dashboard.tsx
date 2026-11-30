@@ -34,6 +34,7 @@ import {
   Trash2,
   Search,
   Send,
+  ShieldCheck,
   Settings,
   Sun,
   RefreshCw,
@@ -81,10 +82,12 @@ import TemplateComposer from "../components/TemplateComposer";
 import AnalyticsPanel from "../components/AnalyticsPanel";
 import AutomationPanel from "../components/AutomationPanel";
 import TeamPanel from "../components/TeamPanel";
+import AdminCustomersPanel from "../components/AdminCustomersPanel";
+import WhatsAppConnectionPanel from "../components/WhatsAppConnectionPanel";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
 
 
-type View = "chats" | "contacts" | "replies" | "archived" | "settings" | "analytics" | "automations" | "team";
+type View = "chats" | "contacts" | "replies" | "archived" | "settings" | "analytics" | "automations" | "team" | "admin";
 type ChatFilter = "all" | "unread" | "pinned";
 type Theme = "light" | "dark" | "system";
 type ContactRequest = { name: string; phone: string };
@@ -179,6 +182,7 @@ function playSendSound() {
 
 export default function Dashboard() {
   const { user } = useAuth();
+  const isPlatformOwner = Boolean(user?.uid && user.uid === import.meta.env.VITE_COGNITO_OWNER_SUB);
   const [searchParams, setSearchParams] = useSearchParams();
   const [chats, setChats] = useState<Chat[]>([]);
   const [recentChats, setRecentChats] = useState<Chat[]>([]);
@@ -1776,6 +1780,7 @@ export default function Dashboard() {
     { key: "analytics", label: "Analytics", icon: BarChart3 },
     { key: "automations", label: "Automations", icon: Zap },
     { key: "team", label: "Team", icon: UsersRound },
+    ...(isPlatformOwner ? [{ key: "admin" as const, label: "Customers", icon: ShieldCheck }] : []),
   ];
 
   const openConversation = view === "chats" && Boolean(selectedChat) && !mobileListOpen;
@@ -1830,7 +1835,7 @@ export default function Dashboard() {
             <div>
               <p className="eyebrow">Made by Dhananjoy</p>
               <h1>
-                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : view === "analytics" ? "Analytics" : view === "automations" ? "Automations" : view === "team" ? "Team" : "Settings"}
+                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : view === "analytics" ? "Analytics" : view === "automations" ? "Automations" : view === "team" ? "Team" : view === "admin" ? "Customers" : "Settings"}
               </h1>
             </div>
             <span className={`connection-indicator ${listError ? "offline" : ""}`} title="Conversation updates are refreshed from AWS">
@@ -1899,7 +1904,9 @@ export default function Dashboard() {
           )}
 
           <div className="conversation-list" aria-live="polite">
-            {loadingChats ? (
+            {view === "admin" && isPlatformOwner ? (
+              <AdminCustomersPanel />
+            ) : loadingChats ? (
               <div className="center-state"><Loader2 className="spin" size={22} />Loading conversations…</div>
             ) : listError ? (
               <div className="empty-state">
@@ -1994,6 +2001,8 @@ export default function Dashboard() {
                   </>
                 )}
                 {!connectionStatus && !connectionError && <p className="helper-text">Run a live backend check to view the WhatsApp API, DynamoDB, and media-storage configuration status.</p>}
+                <p className="settings-section-title">WhatsApp account</p>
+                <WhatsAppConnectionPanel />
                 <p className="settings-section-title">Greeting message</p>
                 {greetingLoading ? (
                   <div className="center-state"><Loader2 className="spin" size={18} />Loading greeting settings…</div>

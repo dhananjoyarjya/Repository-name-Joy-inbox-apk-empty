@@ -430,6 +430,50 @@ export async function getWhatsAppConnectionStatus() {
   };
 }
 
+export type WhatsAppBusinessConnection = {
+  connected: boolean;
+  status?: string;
+  wabaId?: string;
+  phoneNumberId?: string;
+  displayPhoneNumber?: string;
+  verifiedName?: string;
+  connectedAt?: string | null;
+};
+
+async function authenticatedRequest<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  if (!API_URL) throw new Error("AWS API URL is not configured.");
+  const idToken = await getIdToken();
+  const response = await fetch(`${API_URL.replace(/\/$/, "")}${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      ...(body === undefined ? {} : { "Content-Type": "application/json" })
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "WhatsApp connection request failed.");
+  return result as T;
+}
+
+export function getWhatsAppBusinessConnection() {
+  return authenticatedRequest<WhatsAppBusinessConnection>("/whatsapp/connection");
+}
+
+export function completeWhatsAppEmbeddedSignup(input: {
+  code: string;
+  phoneNumberId: string;
+  wabaId: string;
+  businessId: string;
+  registrationPin: string;
+}) {
+  return authenticatedRequest<{ connection: WhatsAppBusinessConnection }>(
+    "/whatsapp/embedded-signup",
+    "POST",
+    input
+  );
+}
+
 export async function getGreetingSettings() {
   if (!API_URL) throw new Error("AWS API URL is not configured.");
   const idToken = await getIdToken();

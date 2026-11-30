@@ -1,27 +1,34 @@
-# AWS Lambda deployment package
+# AWS Lambda deployment
 
-The Lambda handler for this backend is `index.handler`.
+The backend entry point is `index.handler`. The existing function is `joy-inbox-api` in `ap-south-1`, with Node.js 22.x. Do not create a replacement function or Function URL. Preserve the existing URL recorded in [`../docs/AWS_CONFIGURATION.md`](../docs/AWS_CONFIGURATION.md).
 
-## Build the current deployment ZIP
+## Build a package for review
 
-The GitHub Actions workflow `.github/workflows/build-lambda-deployment.yml` builds a ZIP from the current `backend/` source, installs production dependencies, and runs `npm test` before publishing the artifact.
+From `backend/`, install runtime dependencies and create a ZIP whose root contains `index.js`, `src/`, and `node_modules/`:
 
-1. Open the repository's **Actions** tab.
-2. Open **Build AWS Lambda deployment ZIP**.
-3. Open the successful run for the latest commit.
-4. Download the artifact named `joy-inbox-lambda-<commit-sha>`.
-5. In AWS Lambda, open the `joy-inbox-api` function and upload that ZIP under **Code > Upload from > .zip file**.
+```sh
+npm install --omit=dev
+zip -qr ../joy-inbox-lambda-latest.zip index.js src node_modules
+```
 
-The ZIP root must contain `index.js`, `src/`, and `node_modules/` (not an extra enclosing `backend/` directory).
+The package is for review only. Upload/deploy to Lambda only after explicit owner approval. Do not overwrite the older `joy-inbox-lambda.zip` package.
 
-## Lambda settings
+The GitHub Actions workflow `.github/workflows/build-lambda-deployment.yml` builds a versioned package and runs backend tests; it does not deploy Lambda.
 
-- Runtime: Node.js 22.x
-- Handler: `index.handler`
-- Architecture: x86_64 is supported by this package.
+## Active architecture
 
-Do not upload the old root-level `joy-inbox-lambda.zip` unless its contents have been independently verified against the latest source.
+- Cognito ID tokens authenticate API requests.
+- Tenant records and FCM device registrations use DynamoDB `JoyInboxMessages`.
+- Customer media is stored in S3 bucket `joy-inbox-business-media-2026`; new keys use `tenants/<cognito-sub>/messages/<chat>/<message>`.
+- Tenant WhatsApp access tokens are stored in Secrets Manager as `joy-inbox/whatsapp/<cognito-sub>`.
+- Firebase Admin is retained for FCM delivery and the one-time legacy Firestore/Storage migration only. Runtime media APIs do not use Firebase Storage.
 
-## Important configuration note
+Configure the existing Lambda environment from [`./.env.example`](./.env.example) and [`../docs/ENVIRONMENT_VARIABLES.md`](../docs/ENVIRONMENT_VARIABLES.md). Use the least-privilege policy proposal in [`../docs/AWS_CONFIGURATION.md`](../docs/AWS_CONFIGURATION.md). Repository values are candidates, not proof of live AWS settings.
 
-The current `backend/src/media.js` implementation uses Firebase Storage. This ZIP build does not migrate media storage to Amazon S3. S3 migration, bucket permissions, environment variables, and live Lambda deployment must be completed and tested separately.
+## Existing-media preservation
+
+The legacy migration script reads existing Firestore/Storage records and copies media to DynamoDB/S3. It does not delete source records or objects. S3 media copies use conditional creation so an existing destination object is not overwritten. Run a dry run, review counts, then apply only with owner approval and verified AWS credentials.
+
+## Release checks
+
+Run `npm test` from `backend/`. A generated ZIP and a successful build do not verify live Lambda settings, IAM permissions, webhook behavior, or production API reachability.

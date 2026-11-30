@@ -1,58 +1,40 @@
 # Joy Inbox Project Audit
 
-## Repository state
+## Audited source baseline
 
-- Audited branch: `feature/meta-embedded-signup-multitenant`
-- Existing base: `release/joy-inbox-complete-workspace`
-- Frontend: React 19, TypeScript, Vite
-- Backend: Node.js 22 CommonJS Lambda
-- AWS region: `ap-south-1`
-- DynamoDB table: `JoyInboxMessages`, PK/SK
-- S3 bucket: `joy-inbox-business-media-2026`
-- Existing API Lambda: `joy-inbox-api`
-- Existing Cognito User Pool: `ap-south-1_LGKtTD04s`
+- Baseline commit: `a4033ba` (`Harden tenant billing and media boundaries`)
+- Runtime: React 19/TypeScript/Vite frontend; Node.js 22 AWS Lambda backend
+- Authentication: Amazon Cognito
+- Application records: Amazon DynamoDB `JoyInboxMessages`
+- Customer media: Amazon S3 `joy-inbox-business-media-2026`
+- Per-tenant WhatsApp tokens: AWS Secrets Manager
+- Firebase: FCM delivery and legacy Firestore/Storage migration only
 
-## Architecture
+Repository resource names and IDs are not independently verified against AWS/Cloudflare. Do not treat source configuration as a live deployment report.
 
-The Lambda entry point is `backend/index.js`, which exports `src/index.js.handler`. The frontend uses Cognito Hosted UI Authorization Code + PKCE and sends the Cognito ID token as a Bearer token. Cognito `sub` is the canonical tenant ID for customers. The owner Cognito sub and active team-member records preserve shared legacy owner access.
+## Architecture findings and changes
 
-The DynamoDB partition convention is `OWNER#<tenant>` for tenant/workspace records. Media objects use `tenants/<tenant>/messages/<chat>/<message>`.
+- New media writes and signed reads use the configured S3 client; customer keys are tenant-prefixed.
+- Legacy Firebase Storage media remains a migration source. Migration is copy-only and S3 copies use conditional creation to avoid overwriting existing destination keys.
+- Admin customer search and Free Pro grant/revoke controls are implemented. The browser hides the controls unless Cognito `sub` matches the configured platform-owner subject; backend APIs independently enforce platform-owner authorization.
+- Customer-facing Meta Embedded Signup now collects Meta's auth code/business identifiers and six-digit WhatsApp registration PIN, then calls the tenant-scoped backend onboarding route.
+- Razorpay create/verify/cancel handlers are separately routed functions. Checkout verifies the HMAC and retrieves the subscription/payment from Razorpay. Webhook event IDs distinguish recurring charge payment IDs, and event records are written after successful processing to permit retries after processing failures.
+- Direct text, media, and template sends reserve tenant quota. Webhook-triggered greeting and workflow sends now also reserve quota for customer tenants; the legacy platform-owner workspace retains its existing exemption.
+- README and deployment/audit documents now describe Cognito, DynamoDB, S3, Secrets Manager, and Firebase's limited role accurately.
 
-## PR status
+## Verification state
 
-- PR #2: open draft, mergeable; branch `release/joy-inbox-complete-workspace`.
-- PR #3: open draft, branch `feature/meta-embedded-signup-multitenant`.
-- No PR was created or modified as part of this audit.
+Local validation on 2026-11-30: backend tests **39/39**, frontend tests **3/3**, frontend TypeScript/production build passed, both production dependency audits reported **0 vulnerabilities**, and `git diff --check` passed. The Lambda review ZIP was generated locally. The frontend build used repository example values and has not been validated against live Cloudflare/Cognito/AWS resources. See [`IMPLEMENTATION_STATUS.md`](./IMPLEMENTATION_STATUS.md).
 
-## Feature status
+Anonymous read-only probes reached the repository-recorded Function URL but returned HTTP 403 `AccessDeniedException` before application routing. This does not verify its configured auth mode, deployed version, or routes. Local route dispatch and unit tests do not prove live AWS, Meta, Razorpay, Cloudflare, Android push, or media-migration behavior.
 
-| Area | Status |
-|---|---|
-| Cognito customer signup/login | IMPLEMENTED BUT NOT VERIFIED |
-| Idempotent customer workspace | IMPLEMENTED BUT NOT VERIFIED |
-| Trial policy and backend quota | IMPLEMENTED BUT NOT VERIFIED |
-| Tenant DynamoDB isolation | PARTIALLY IMPLEMENTED |
-| Owner/team shared access | IMPLEMENTED BUT NOT VERIFIED |
-| WhatsApp text/media/template sends | PARTIALLY IMPLEMENTED |
-| Meta Embedded Signup backend | IMPLEMENTED BUT NOT VERIFIED |
-| Customer WABA Secrets Manager storage | IMPLEMENTED BUT NOT VERIFIED |
-| Incoming webhook tenant routing | IMPLEMENTED BUT NOT VERIFIED |
-| S3 tenant media | PARTIALLY IMPLEMENTED |
-| Razorpay module/signatures | IMPLEMENTED BUT NOT VERIFIED |
-| Verified Razorpay subscription activation | NOT IMPLEMENTED |
-| Admin free access backend | IMPLEMENTED BUT NOT VERIFIED |
-| Admin free access UI | NOT IMPLEMENTED |
-| Cloudflare deployment | IMPLEMENTED BUT NOT VERIFIED |
-| AWS resource verification | BLOCKED — OWNER ACTION REQUIRED |
+## Owner actions and blockers
 
-## Defects repaired
-
-- Fixed literal escaped newline syntax corruption in `backend/src/media.js`.
-- Added tenant arguments to incoming media download and tenant-scoped S3 save contracts.
-- Wired tenant credentials into text, media, template, greeting and automation send paths.
-- Added phone-number-ID-to-tenant webhook resolution and preserved legacy owner fallback.
-- Added AWS Secrets Manager tenant credential helpers and named-record support.
-- Added Razorpay HMAC helpers and subscription creation scaffolding.
-- Removed legacy generic S3 upload/download helpers; customer media now uses only tenant-scoped S3 message keys.
-- Added bounded Razorpay subscription mapping and owner-only customer entitlement APIs.
-- Upgraded backend Firebase Admin to 14.5.1; frontend no longer includes Firestore packages and uses only modular App/Messaging packages.
+- Verify the existing Lambda, unchanged Function URL, region/account, DynamoDB table, S3 bucket, Cognito settings, owner `sub`, and execution-role policies.
+- Investigate the existing Function URL's `AccessDeniedException`; confirm its auth mode/resource policy is compatible with the browser's Cognito bearer-token requests. Do not change or recreate the URL without explicit approval.
+- Supply actual Meta app ID/secret and Embedded Signup config ID; validate a customer WABA in a Meta-controlled test environment.
+- Supply real Razorpay test credentials, webhook secret, and merchant-created monthly plan IDs; run test Checkout and webhook replay.
+- Set Cloudflare public build variables, including owner subject and Meta public configuration, and verify Cognito callback origins.
+- Review migration dry-run counts and execute copy-only migration only with approved AWS/Firebase credentials.
+- Apply an S3 lifecycle policy and verify bucket encryption, public-access block, and existing data.
+- Approve any Lambda/Cloudflare production deployment separately; none was performed.

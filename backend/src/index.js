@@ -481,7 +481,7 @@ async function deleteMessages(event) {
     const deleted = await deleteMessageById(ownerId, body.chatId, messageId);
     if (!deleted) return jsonResponse(event, 404, { error: "One or more selected messages were not found in this conversation." });
     if (typeof deleted.mediaStoragePath === "string") {
-      try { await deleteMessageMedia(deleted.mediaStoragePath); }
+      try { await deleteMessageMedia(deleted.mediaStoragePath, ownerId); }
       catch (error) { console.error("Deleted message media cleanup failed:", error); }
     }
     deletedMessageIds.push(messageId);
@@ -506,7 +506,7 @@ async function deleteChats(event) {
         const page = await listMessages(ownerId, chatId, { limit: 100, exclusiveStartKey: cursor });
         for (const item of page.items) {
           if (typeof item.mediaStoragePath === "string") {
-            try { await deleteMessageMedia(item.mediaStoragePath); }
+            try { await deleteMessageMedia(item.mediaStoragePath, ownerId); }
             catch (cleanupError) { console.error("Chat media cleanup failed:", cleanupError); }
           }
         }
@@ -577,7 +577,7 @@ async function sendMediaMessage(event) {
     whatsappSendStarted = true;
     result = await sendWhatsAppMedia(to, type, uploaded.mediaId, caption, filename, replyContext?.contextMessageId, credentials);
   } catch (error) {
-    if (stored?.storagePath && (!whatsappSendStarted || error.definitive)) await deleteMessageMedia(stored.storagePath).catch((cleanupError) => console.error("Failed to remove unsent S3 media object:", cleanupError));
+    if (stored?.storagePath && (!whatsappSendStarted || error.definitive)) await deleteMessageMedia(stored.storagePath, ownerId).catch((cleanupError) => console.error("Failed to remove unsent S3 media object:", cleanupError));
     if (!whatsappSendStarted) { error.definitive = true; error.retryable = false; }
     if (quotaReservation && (!whatsappSendStarted || error?.definitive)) await quotaReservation.release().catch((releaseError) => console.error("Media quota refund failed:", releaseError));
     if (error?.definitive) await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Media could not be sent.").slice(0, 300) });
@@ -930,46 +930,52 @@ async function createRazorpaySubscriptionApi(event) {
     error.statusCode = 409;
     throw error;
   }
-
-  async function verifyRazorpayCheckoutApi(event) {
-    const owner = await authenticateOwner(event);
-    const body = parseBody(event);
-    const verified = verifySubscriptionCheckout({
-      subscriptionId: String(body.subscriptionId || ""),
-      paymentId: String(body.paymentId || ""),
-      signature: String(body.signature || "")
-    });
-    if (!verified) throw Object.assign(new Error("Razorpay payment signature could not be verified."), { statusCode: 401 });
-    const subscription = await getNamedRecord(owner.uid || owner.sub, "SUBSCRIPTION", "current");
-    if (!subscription || subscription.razorpaySubscriptionId !== String(body.subscriptionId || "")) {
-      throw Object.assign(new Error("This payment does not belong to your workspace."), { statusCode: 403 });
-    }
-
-    async function cancelRazorpaySubscriptionApi(event) {
-      const owner = await authenticateOwner(event);
-      if (!owner.subscriptionEnforced) throw Object.assign(new Error("The legacy owner workspace has no paid subscription."), { statusCode: 409 });
-      const body = parseBody(event);
-      const result = await cancelSubscription(owner.uid || owner.sub, body.cancelAtCycleEnd !== false);
-      return jsonResponse(event, 200, { cancelled: true, result });
-    }
-    await verifyCheckoutWithRazorpay(String(body.subscriptionId || ""), String(body.paymentId || ""));
-    await saveNamedRecord(owner.uid || owner.sub, "PAYMENT", String(body.paymentId || ""), {
-      paymentId: String(body.paymentId || ""),
-      subscriptionId: String(body.subscriptionId || ""),
-      status: "verified_checkout",
-      verifiedAt: new Date().toISOString()
-    });
-    return jsonResponse(event, 200, { verified: true });
-  }
   const body = parseBody(event);
   const result = await createSubscription(owner.uid || owner.sub, String(body.planId || "").toLowerCase(), String(body.interval || "monthly"));
   return jsonResponse(event, 200, result);
 }
 
+async function verifyRazorpayCheckoutApi(event) {
+  const owner = await authenticateOwner(event);
+  if (!owner.subscriptionEnforced) {
+    throw Object.assign(new Error("Paid subscriptions are not required for the legacy owner workspace."), { statusCode: 409 });
+  }
+  const body = parseBody(event);
+  const subscriptionId = String(body.subscriptionId || "");
+  const paymentId = String(body.paymentId || "");
+  const signature = String(body.signature || "");
+  const verified = verifySubscriptionCheckout({ subscriptionId, paymentId, signature });
+  if (!verified) throw Object.assign(new Error("Razorpay payment signature could not be verified."), { statusCode: 401 });
+
+  const subscription = await getNamedRecord(owner.uid || owner.sub, "SUBSCRIPTION", "current");
+  if (!subscription || subscription.razorpaySubscriptionId !== subscriptionId) {
+    throw Object.assign(new Error("This payment does not belong to your workspace."), { statusCode: 403 });
+  }
+  await verifyCheckoutWithRazorpay(subscriptionId, paymentId);
+  await saveNamedRecord(owner.uid || owner.sub, "PAYMENT", paymentId, {
+    paymentId,
+    subscriptionId,
+    status: "verified_checkout",
+    verifiedAt: new Date().toISOString()
+  });
+  return jsonResponse(event, 200, { verified: true });
+}
+
+async function cancelRazorpaySubscriptionApi(event) {
+  const owner = await authenticateOwner(event);
+  if (!owner.subscriptionEnforced) {
+    throw Object.assign(new Error("The legacy owner workspace has no paid subscription."), { statusCode: 409 });
+  }
+  const body = parseBody(event);
+  const result = await cancelSubscription(owner.uid || owner.sub, body.cancelAtCycleEnd !== false);
+  return jsonResponse(event, 200, { cancelled: true, result });
+}
+
 async function razorpayWebhookApi(event) {
   const signature = getHeader(event, "x-razorpay-signature");
+  const providerEventId = getHeader(event, "x-razorpay-event-id");
   const rawBody = getRawBody(event);
-  const processed = await processVerifiedWebhook(rawBody, signature);
+  const processed = await processVerifiedWebhook(rawBody, signature, providerEventId);
   return jsonResponse(event, 200, { received: true, duplicate: processed.duplicate });
 }
 
@@ -996,26 +1002,34 @@ async function revokeFreeAccessApi(event) {
 async function listAdminCustomersApi(event) {
   const owner = await authenticateOwner(event);
   if (!owner.isPlatformOwner) throw Object.assign(new Error("Only the platform owner can list customers."), { statusCode: 403 });
-  const customers = await listCustomers(owner);
-  const enriched = [];
-  for (const customer of customers) {
-    const tenantId = customer.tenantId;
-    if (!tenantId) continue;
+  const params = event.queryStringParameters || {};
+  const page = await listCustomers(owner, {
+    query: String(params.q || ""),
+    cursor: decodePageCursor(params.cursor),
+    limit: Math.min(Math.max(Number(params.limit) || 20, 1), 50)
+  });
+  const customers = await Promise.all(page.items.map(async (customer) => {
     const [subscription, entitlement] = await Promise.all([
-      getNamedRecord(tenantId, "SUBSCRIPTION", "current"),
-      getNamedRecord(tenantId, "ENTITLEMENT", "current")
+      getNamedRecord(customer.tenantId, "SUBSCRIPTION", "current"),
+      getNamedRecord(customer.tenantId, "ENTITLEMENT", "current")
     ]);
-    enriched.push({ customer, subscription, entitlement });
-  }
-  return jsonResponse(event, 200, { customers: enriched });
+    return { customer, subscription, entitlement };
+  }));
+  return jsonResponse(event, 200, { customers, nextCursor: encodePageCursor(page.lastEvaluatedKey) });
 }
 
 async function getConnectionStatus(event) {
   const owner = await authenticateOwner(event);
   const ownerId = owner.uid || owner.sub;
-  let credentials;
-  try { credentials = owner.subscriptionEnforced ? await getTenantWhatsAppCredentials(ownerId) : undefined; } catch { credentials = undefined; }
-  const whatsapp = await checkWhatsAppConnection(credentials);
+  let whatsapp;
+  if (owner.subscriptionEnforced) {
+    const connection = await getTenantWhatsAppConnection(ownerId);
+    whatsapp = connection.connected
+      ? await checkWhatsAppConnection(await getTenantWhatsAppCredentials(ownerId))
+      : { connected: false, error: { code: "WHATSAPP_NOT_CONNECTED", message: "Connect this workspace's WhatsApp Business account." } };
+  } else {
+    whatsapp = await checkWhatsAppConnection();
+  }
   let database;
   try { await listChats(owner.uid || owner.sub, { limit: 1 }); database = { connected: true }; }
   catch (error) { console.error("DynamoDB diagnostics failed:", error); database = { connected: false, error: String(error.message || "DynamoDB access check failed.").slice(0, 200) }; }

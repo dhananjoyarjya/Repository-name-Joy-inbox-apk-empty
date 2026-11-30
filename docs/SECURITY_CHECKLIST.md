@@ -1,19 +1,27 @@
 # Security Checklist
 
-- [x] Cognito bearer-token verification
-- [x] Tenant ID derived from verified Cognito identity
-- [x] Tenant-scoped DynamoDB partition keys
-- [x] Tenant-scoped S3 key prefix
-- [x] Meta webhook HMAC verification
-- [x] Razorpay webhook HMAC helper
-- [x] Admin free grant owner-only backend check
-- [ ] AWS resource policy attached and verified
-- [ ] Customer secrets created only in AWS Secrets Manager
-- [ ] Cross-tenant endpoint tests
-- [ ] Razorpay signed checkout and webhook end-to-end tests
-- [ ] Meta Embedded Signup live validation
-- [ ] Production webhook idempotency replay test
-- [x] Backend dependencies audit clean
-- [x] Frontend dependency audit clean
+## Source-level controls
 
-Never log access tokens, webhook secrets, Razorpay secrets, Cognito refresh tokens, or private media payloads.
+- [x] Cognito bearer token verification; tenant ID comes from the verified `sub`.
+- [x] DynamoDB tenant partitioning and server-side API access.
+- [x] New S3 media uses tenant-scoped keys; reads resolve the message in the authenticated tenant partition.
+- [x] Meta webhook HMAC verification.
+- [x] Razorpay checkout HMAC verification and raw-body webhook HMAC verification.
+- [x] Razorpay webhook deduplication distinguishes recurring payment IDs and records completion after processing.
+- [x] Admin search and entitlement mutation APIs enforce platform-owner authorization server-side.
+- [x] Tenant WhatsApp credentials stored under per-tenant Secrets Manager names.
+- [x] Legacy media migration retains source data and conditionally avoids overwriting S3 destination objects.
+- [ ] Run/test S3 migration with real source/destination data; inspect copy counts and sample objects.
+
+## Owner-controlled deployment validation
+
+- [ ] Verify live Lambda env, role policy, DynamoDB table, S3 bucket privacy/encryption, and CloudWatch logging.
+- [ ] Confirm S3 retention/lifecycle policy and preserve existing objects.
+- [ ] Verify the existing Lambda Function URL and required live route responses without changing the URL.
+- [ ] Run cross-tenant API, webhook, signed-media, outbound-message, and subscription-entitlement tests against an approved non-production setup.
+- [ ] Test Meta Embedded Signup with the actual Meta app/config and two distinct tenant connections.
+- [ ] Test Razorpay with actual test-mode key/plan IDs, payment verification, webhook delivery, duplicate replay, and recurring charges.
+- [ ] Verify Cloudflare's deployed public variables and Cognito callback/sign-out origins.
+- [ ] Verify Android background/locked-screen FCM delivery.
+
+Never log or expose access tokens, webhook secrets, Razorpay secrets, Cognito refresh tokens, private keys, payment payloads, or private media.

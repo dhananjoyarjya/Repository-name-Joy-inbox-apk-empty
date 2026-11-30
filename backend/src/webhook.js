@@ -7,6 +7,20 @@ const { OWNER_SUB } = require("./owner");
 const { getChat, findMessage, saveChat, saveMessage, saveMessageIfAbsent, getDeletedChat, updateMessageById, updateChatFields, getSetting, getNamedRecord, saveNamedRecord, listNamedRecords, claimSendRequest, updateSendRequest } = require("./awsRepository");
 const { sendIncomingTextNotification } = require("./push");
 const { getTenantByPhoneNumberId, getTenantWhatsAppCredentials } = require("./whatsappConnections");
+const { reserveOutboundMessage } = require("./subscription");
+
+async function reserveWebhookOutboundMessage(tenantId) {
+  return tenantId === OWNER_SUB ? null : reserveOutboundMessage(tenantId);
+}
+
+async function releaseWebhookQuota(reservation, operation) {
+  if (!reservation) return;
+  try {
+    await reservation.release();
+  } catch (error) {
+    console.error(`${operation} quota refund failed:`, error);
+  }
+}
 
 function getVerifyToken() {
   return (
@@ -149,13 +163,20 @@ async function maybeSendGreeting(tenantId, phone, inboundMessage) {
   await saveChat(tenantId, phone, claimed);
   if (!isWithinServiceWindow) return;
 
+  let quotaReservation = null;
+  let sendAttempted = false;
   try {
+    quotaReservation = await reserveWebhookOutboundMessage(tenantId);
     const credentials = await getTenantWhatsAppCredentials(tenantId);
+    sendAttempted = true;
     const result = await sendWhatsAppText(phone, greetingText, null, credentials);
     const timestamp = new Date();
     await saveMessage(tenantId, phone, { messageId: result.messageId, chatId: phone, direction: "outgoing", type: "text", text: greetingText, timestamp, status: "sent", source: "greeting", sender: "owner" });
     await saveChat(tenantId, phone, { greetingStatus: "sent", greetingSentAt: timestamp.toISOString(), greetingLastError: null, lastMessage: greetingText, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
   } catch (error) {
+    if (quotaReservation && (!sendAttempted || error?.definitive)) {
+      await releaseWebhookQuota(quotaReservation, "Greeting");
+    }
     const message = String(error?.message || "Greeting could not be sent.").slice(0, 300);
     console.error("Greeting send failed:", message);
     await saveChat(tenantId, phone, { greetingStatus: "failed", greetingLastError: message, greetingFailedAt: new Date().toISOString() });
@@ -198,23 +219,40 @@ async function runIncomingAutomations(tenantId, phone, inboundMessage) {
       const payloadHash = crypto.createHash("sha256").update(JSON.stringify({ phone, text: action.text.trim(), workflowId: workflow.id || workflow.SK, inboundMessageId: inboundMessage.id })).digest("hex");
       const claim = await claimSendRequest(tenantId, phone, clientMessageId, payloadHash);
       if (claim.state !== "claimed") continue;
+      let quotaReservation = null;
+      let credentials;
       try {
-        const credentials = await getTenantWhatsAppCredentials(tenantId);
-        const result = await sendWhatsAppText(phone, action.text.trim(), null, credentials);
-        const timestamp = new Date();
-        await saveMessage(tenantId, phone, {
-          messageId: result.messageId, clientMessageId, direction: "outgoing", type: "text",
-          text: action.text.trim(), timestamp, status: "sent", source: "automation", sender: "owner"
-        });
-        await saveChat(tenantId, phone, {
-          customerPhone: phone, lastMessage: action.text.trim(), lastMessageAt: timestamp.toISOString(),
-          lastMessageDirection: "outgoing"
-        });
-        await updateSendRequest(tenantId, phone, clientMessageId, { status: "completed", messageId: result.messageId });
+        quotaReservation = await reserveWebhookOutboundMessage(tenantId);
+        credentials = await getTenantWhatsAppCredentials(tenantId);
       } catch (error) {
-        if (error?.definitive) await updateSendRequest(tenantId, phone, clientMessageId, { status: "failed", error: String(error.message || "Automation send failed.").slice(0, 300) });
+        await releaseWebhookQuota(quotaReservation, "Automation");
+        await updateSendRequest(tenantId, phone, clientMessageId, { status: "failed", error: String(error.message || "Automation send failed.").slice(0, 300) });
         console.error("Automation send failed:", error);
+        continue;
       }
+
+      let result;
+      try {
+        result = await sendWhatsAppText(phone, action.text.trim(), null, credentials);
+      } catch (error) {
+        if (error?.definitive) {
+          await releaseWebhookQuota(quotaReservation, "Automation");
+          await updateSendRequest(tenantId, phone, clientMessageId, { status: "failed", error: String(error.message || "Automation send failed.").slice(0, 300) });
+        }
+        console.error("Automation send failed:", error);
+        continue;
+      }
+
+      const timestamp = new Date();
+      await saveMessage(tenantId, phone, {
+        messageId: result.messageId, clientMessageId, direction: "outgoing", type: "text",
+        text: action.text.trim(), timestamp, status: "sent", source: "automation", sender: "owner"
+      });
+      await saveChat(tenantId, phone, {
+        customerPhone: phone, lastMessage: action.text.trim(), lastMessageAt: timestamp.toISOString(),
+        lastMessageDirection: "outgoing"
+      });
+      await updateSendRequest(tenantId, phone, clientMessageId, { status: "completed", messageId: result.messageId });
     }
   }
 }
@@ -355,5 +393,7 @@ async function receiveWebhook(event) {
 
 module.exports = {
   verifyWebhook,
-  receiveWebhook
+  receiveWebhook,
+  runIncomingAutomations,
+  maybeSendGreeting
 };

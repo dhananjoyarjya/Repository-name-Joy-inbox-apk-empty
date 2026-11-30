@@ -1,5 +1,6 @@
 const { putMediaObject, deleteMediaObject, createMessageMediaDownloadUrl } = require("./awsStorage");
 const { getTenantWhatsAppCredentials } = require("./whatsappConnections");
+const { OWNER_SUB } = require("./owner");
 const GRAPH_API_VERSION = process.env.GRAPH_API_VERSION || "v26.0";
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 const MAX_INCOMING_BYTES = 16 * 1024 * 1024;
@@ -160,15 +161,33 @@ async function downloadWhatsAppMedia(mediaId, tenantId, chatId, messageId, filen
   };
 }
 
-async function deleteMessageMedia(storagePath) {
-  if (typeof storagePath !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) return;
+function assertTenantMediaPath(storagePath, tenantId) {
+  if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(tenantId)) {
+    throw new Error("A valid tenant ID is required for media access.");
+  }
+  if (typeof storagePath !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) {
+    throw new Error("Media reference is invalid.");
+  }
+}
+
+async function deleteMessageMedia(storagePath, tenantId) {
+  assertTenantMediaPath(storagePath, tenantId);
+  if (storagePath.startsWith("tenants/") && !storagePath.startsWith("tenants/" + tenantId + "/")) {
+    throw new Error("You are not authorized to delete this media.");
+  }
+  if (storagePath.startsWith("messages/") && tenantId !== OWNER_SUB) {
+    throw new Error("You are not authorized to delete this legacy media.");
+  }
   await deleteMediaObject(storagePath);
 }
 
 async function getSignedMediaUrl(storagePath, tenantId) {
-  if (typeof storagePath !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) throw new Error("Media reference is invalid.");
-  if (typeof tenantId === "string" && /^tenants\//.test(storagePath) && !storagePath.startsWith("tenants/" + tenantId + "/")) {
+  assertTenantMediaPath(storagePath, tenantId);
+  if (storagePath.startsWith("tenants/") && !storagePath.startsWith("tenants/" + tenantId + "/")) {
     throw new Error("You are not authorized to access this media.");
+  }
+  if (storagePath.startsWith("messages/") && tenantId !== OWNER_SUB) {
+    throw new Error("You are not authorized to access this legacy media.");
   }
   const signed = await createMessageMediaDownloadUrl(storagePath);
   return { url: signed.downloadUrl, expiresAt: Date.now() + signed.expiresIn * 1000 };

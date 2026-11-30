@@ -34,7 +34,7 @@ async function verifyCheckoutWithRazorpay(subscriptionId, paymentId) {
     error.statusCode = 502;
     throw error;
   }
-  if (payment.subscription_id !== subscriptionId || !["captured", "authorized"].includes(payment.status)) {
+  if (subscription.id !== subscriptionId || payment.subscription_id !== subscriptionId || !["captured", "authorized"].includes(payment.status)) {
     const error = new Error("Razorpay payment is not a verified capture for this subscription.");
     error.statusCode = 402;
     throw error;
@@ -61,6 +61,19 @@ function monthlyPlanId(planId) {
     pro: "RAZORPAY_PLAN_ID_PRO_MONTHLY"
   };
   return process.env[map[plan.id]];
+}
+
+function getWebhookEventId(payload, rawBody, providerEventId) {
+  const providerId = String(providerEventId || payload.id || "").trim();
+  if (/^[A-Za-z0-9._:-]{1,160}$/.test(providerId)) return "PROVIDER:" + providerId;
+
+  const event = String(payload.event || "unknown").replace(/[^A-Za-z0-9._+-]/g, "_").slice(0, 80);
+  const paymentId = String(payload.payload?.payment?.entity?.id || "");
+  if (/^[A-Za-z0-9_-]{1,100}$/.test(paymentId)) return event + ":" + paymentId;
+
+  const subscriptionId = String(payload.payload?.subscription?.entity?.id || "");
+  const digest = crypto.createHash("sha256").update(rawBody).digest("hex");
+  return event + ":" + (subscriptionId || "unmapped") + ":" + digest;
 }
 
 async function createSubscription(tenantId, planId, interval = "monthly") {
@@ -143,7 +156,7 @@ async function cancelSubscription(tenantId, cancelAtCycleEnd = true) {
   return payload;
 }
 
-async function processVerifiedWebhook(rawBody, signature) {
+async function processVerifiedWebhook(rawBody, signature, providerEventId) {
   if (!verifyWebhookBody(rawBody, signature)) {
     const error = new Error("Invalid Razorpay webhook signature.");
     error.statusCode = 401;
@@ -153,10 +166,9 @@ async function processVerifiedWebhook(rawBody, signature) {
   const subscriptionEntity = payload.payload?.subscription?.entity || null;
   const paymentEntity = payload.payload?.payment?.entity || null;
   const subscriptionId = String(subscriptionEntity?.id || paymentEntity?.subscription_id || "");
-  const eventId = String(payload.event || "") + ":" + String(subscriptionId || payload.payload?.payment?.entity?.id || crypto.randomUUID());
+  const eventId = getWebhookEventId(payload, rawBody, providerEventId);
   const existing = await getNamedRecord("RAZORPAY", "RAZORPAY_EVENT", eventId);
   if (existing) return { duplicate: true };
-  await saveNamedRecord("RAZORPAY", "RAZORPAY_EVENT", eventId, { eventId, event: payload.event, subscriptionId, receivedAt: new Date().toISOString() });
 
   const mapping = subscriptionId ? await getNamedRecord("RAZORPAY", "RAZORPAY_SUB", subscriptionId) : null;
   const tenantId = String(subscriptionEntity?.notes?.tenantId || paymentEntity?.notes?.tenantId || mapping?.tenantId || "");
@@ -202,7 +214,13 @@ async function processVerifiedWebhook(rawBody, signature) {
       });
     }
   }
+  await saveNamedRecord("RAZORPAY", "RAZORPAY_EVENT", eventId, {
+    eventId,
+    event: String(payload.event || ""),
+    subscriptionId,
+    receivedAt: new Date().toISOString()
+  });
   return { duplicate: false, event: payload.event, payload };
 }
 
-module.exports = { verifySubscriptionCheckout, verifyCheckoutWithRazorpay, verifyWebhookBody, createSubscription, cancelSubscription, processVerifiedWebhook };
+module.exports = { verifySubscriptionCheckout, verifyCheckoutWithRazorpay, verifyWebhookBody, getWebhookEventId, createSubscription, cancelSubscription, processVerifiedWebhook };

@@ -2,7 +2,7 @@ const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
 const { DynamoDBDocumentClient, PutCommand } = require("@aws-sdk/lib-dynamodb");
 const { getDb, getFirebaseAdmin } = require("../src/firebase");
 const { getStorage } = require("firebase-admin/storage");
-const { putMediaObject } = require("../src/awsStorage");
+const { putMediaObjectIfAbsent } = require("../src/awsStorage");
 const { OWNER_UID, OWNER_SUB } = require("../src/owner");
 
 const REGION = process.env.AWS_REGION || "ap-south-1";
@@ -12,7 +12,7 @@ const APPLY = process.argv.includes("--apply");
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }), {
   marshallOptions: { removeUndefinedValues: true },
 });
-const counts = { scanned: 0, copied: 0, alreadyPresent: 0, skipped: 0, mediaFound: 0, mediaCopied: 0, mediaMissing: 0 };
+const counts = { scanned: 0, copied: 0, alreadyPresent: 0, skipped: 0, mediaFound: 0, mediaCopied: 0, mediaAlreadyPresent: 0, mediaMissing: 0 };
 
 function asDate(value, fallback = new Date()) {
   if (value && typeof value.toDate === "function") return value.toDate();
@@ -93,13 +93,14 @@ async function migrateChats(db, storageBucket) {
           counts.mediaFound += 1;
           if (APPLY) {
             const [[buffer], [metadata]] = await Promise.all([legacyFile.download(), legacyFile.getMetadata()]);
-            await putMediaObject({
+            const copied = await putMediaObjectIfAbsent({
               key: message.mediaStoragePath,
               buffer,
               contentType: metadata.contentType || message.mediaMimeType || "application/octet-stream",
               filename: metadata.metadata?.originalName || message.mediaFilename || "attachment",
             });
-            counts.mediaCopied += 1;
+            if (copied.created) counts.mediaCopied += 1;
+            else counts.mediaAlreadyPresent += 1;
           }
         } else {
           counts.mediaMissing += 1;
