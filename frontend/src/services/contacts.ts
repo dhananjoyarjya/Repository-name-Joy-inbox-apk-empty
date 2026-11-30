@@ -4,7 +4,7 @@ import type { Contact } from "../types";
 const API_URL = import.meta.env.VITE_API_BASE_URL;
 function endpoint() {
   if (!API_URL) throw new Error("AWS API URL is not configured.");
-  return `${API_URL.replace(/\/$/, "")}/contacts`;
+  return `${API_URL.replace(/\/$/, "")}/customer/contacts`;
 }
 async function request(init: RequestInit = {}) {
   const response = await fetch(endpoint(), {
