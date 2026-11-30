@@ -26,6 +26,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
+const { listChats, listMessages } = require("./awsRepository");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -131,6 +132,32 @@ async function authenticateOwner(event) {
   }
 
   return decoded;
+}
+
+function decodePageCursor(value) {
+  if (!value) return undefined;
+  if (typeof value !== "string" || value.length > 4096) { const error = new Error("Invalid pagination cursor."); error.statusCode = 400; throw error; }
+  try {
+    const parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+    if (!parsed || typeof parsed.PK !== "string" || typeof parsed.SK !== "string") throw new Error("Invalid cursor");
+    return parsed;
+  } catch { const error = new Error("Invalid pagination cursor."); error.statusCode = 400; throw error; }
+}
+
+async function getAwsChats(event) {
+  const owner = await authenticateOwner(event);
+  const params = event.queryStringParameters || {};
+  const page = await listChats(owner.uid || owner.sub, { limit: Math.min(Math.max(Number(params.limit) || 50, 1), 100), exclusiveStartKey: decodePageCursor(params.cursor) });
+  return jsonResponse(event, 200, { chats: page.items.map(({ PK, SK, entityType, ...chat }) => ({ ...chat, id: chat.chatId })), nextCursor: page.lastEvaluatedKey ? Buffer.from(JSON.stringify(page.lastEvaluatedKey)).toString("base64url") : null });
+}
+
+async function getAwsMessages(event) {
+  const owner = await authenticateOwner(event);
+  const params = event.queryStringParameters || {};
+  const chatId = normalizePhoneNumber(params.chatId);
+  if (!chatId) return jsonResponse(event, 400, { error: "A valid chatId is required." });
+  const page = await listMessages(owner.uid || owner.sub, chatId, { limit: Math.min(Math.max(Number(params.limit) || 50, 1), 100), ascending: params.order === "asc", exclusiveStartKey: decodePageCursor(params.cursor) });
+  return jsonResponse(event, 200, { messages: page.items.map(({ PK, SK, entityType, ...message }) => ({ ...message, id: message.messageId })), nextCursor: page.lastEvaluatedKey ? Buffer.from(JSON.stringify(page.lastEvaluatedKey)).toString("base64url") : null });
 }
 
 async function registerFcmToken(event) {
@@ -827,6 +854,16 @@ async function saveGreetingSettings(event) {
 exports.handler = async (event) => {
   const method = getMethod(event);
   const path = getPath(event);
+
+  if (method === "GET" && path.endsWith("/chats")) {
+    try { return await getAwsChats(event); }
+    catch (error) { console.error("Load AWS chats failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Conversations could not be loaded." }); }
+  }
+
+  if (method === "GET" && path.endsWith("/messages")) {
+    try { return await getAwsMessages(event); }
+    catch (error) { console.error("Load AWS messages failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Messages could not be loaded." }); }
+  }
 
   if (method === "OPTIONS") {
     return emptyResponse(event, 204);
