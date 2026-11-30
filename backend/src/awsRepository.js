@@ -8,10 +8,10 @@ function ownerPartition(ownerId) {
 }
 
 function chatSortKey(chatId) {
-  if (typeof chatId !== "string" || !/^\\+?\\d{6,20}$/.test(chatId)) {
+  if (typeof chatId !== "string" || !/^\+?\\d{6,20}$/.test(chatId)) {
     throw new TypeError("A valid chat ID is required.");
   }
-  return `CHAT#${chatId.replace(/^\\+/, "")}`;
+  return `CHAT#${chatId.replace(/^\+/, "")}`;
 }
 
 function messageSortKey(chatId, timestamp, messageId) {
@@ -20,7 +20,7 @@ function messageSortKey(chatId, timestamp, messageId) {
   }
   const time = timestamp instanceof Date ? timestamp : new Date(timestamp || Date.now());
   if (Number.isNaN(time.getTime())) throw new TypeError("A valid message timestamp is required.");
-  return `MESSAGE#${chatId.replace(/^\\+/, "")}#${time.toISOString()}#${messageId}`;
+  return `MESSAGE#${chatId.replace(/^\+/, "")}#${time.toISOString()}#${messageId}`;
 }
 
 async function listChats(ownerId, options = {}) {
@@ -48,14 +48,14 @@ async function saveChat(ownerId, chatId, fields) {
     PK: ownerPartition(ownerId),
     SK: chatSortKey(chatId),
     entityType: "CHAT",
-    chatId: chatId.replace(/^\\+/, "")
+    chatId: chatId.replace(/^\+/, "")
   };
   await putRecord(item);
   return item;
 }
 
 async function listMessages(ownerId, chatId, options = {}) {
-  const normalizedChatId = chatId.replace(/^\\+/, "");
+  const normalizedChatId = chatId.replace(/^\+/, "");
   const result = await queryPartition(ownerPartition(ownerId), {
     sortKeyPrefix: `MESSAGE#${normalizedChatId}#`,
     limit: options.limit || 50,
@@ -81,7 +81,7 @@ async function saveMessage(ownerId, chatId, message) {
     PK: ownerPartition(ownerId),
     SK: messageSortKey(chatId, timestamp, message.messageId || message.id),
     entityType: "MESSAGE",
-    chatId: chatId.replace(/^\\+/, ""),
+    chatId: chatId.replace(/^\+/, ""),
     messageId: message.messageId || message.id,
     timestamp: timestamp.toISOString()
   };
