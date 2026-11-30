@@ -1,0 +1,123 @@
+const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
+const {
+  DynamoDBDocumentClient,
+  GetCommand,
+  PutCommand,
+  QueryCommand,
+  DeleteCommand,
+} = require("@aws-sdk/lib-dynamodb");
+const {
+  S3Client,
+  PutObjectCommand,
+  GetObjectCommand,
+} = require("@aws-sdk/client-s3");
+const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
+
+const REGION = process.env.AWS_REGION || "ap-south-1";
+const TABLE_NAME = process.env.JOY_INBOX_TABLE || "JoyInboxMessages";
+const MEDIA_BUCKET = process.env.JOY_INBOX_MEDIA_BUCKET || "joy-inbox-business-media-2026";
+
+const documentClient = DynamoDBDocumentClient.from(
+  new DynamoDBClient({ region: REGION }),
+  { marshallOptions: { removeUndefinedValues: true } }
+);
+const s3Client = new S3Client({ region: REGION });
+
+function assertKey(PK, SK) {
+  if (typeof PK !== "string" || !PK || typeof SK !== "string" || !SK) {
+    throw new TypeError("Both DynamoDB PK and SK are required.");
+  }
+}
+
+async function getRecord(PK, SK) {
+  assertKey(PK, SK);
+  const result = await documentClient.send(new GetCommand({
+    TableName: TABLE_NAME,
+    Key: { PK, SK },
+    ConsistentRead: true,
+  }));
+  return result.Item || null;
+}
+
+async function putRecord(item, options = {}) {
+  if (!item || typeof item !== "object") throw new TypeError("A record is required.");
+  assertKey(item.PK, item.SK);
+  await documentClient.send(new PutCommand({
+    TableName: TABLE_NAME,
+    Item: { ...item, updatedAt: new Date().toISOString() },
+    ...(options.condition ? { ConditionExpression: options.condition } : {}),
+  }));
+  return item;
+}
+
+async function queryPartition(PK, options = {}) {
+  if (typeof PK !== "string" || !PK) throw new TypeError("A partition key is required.");
+  const result = await documentClient.send(new QueryCommand({
+    TableName: TABLE_NAME,
+    KeyConditionExpression: "PK = :pk",
+    ExpressionAttributeValues: { ":pk": PK },
+    ScanIndexForward: options.ascending === true,
+    ...(Number.isInteger(options.limit) && options.limit > 0
+      ? { Limit: Math.min(options.limit, 100) }
+      : {}),
+    ...(options.exclusiveStartKey ? { ExclusiveStartKey: options.exclusiveStartKey } : {}),
+  }));
+  return {
+    items: result.Items || [],
+    lastEvaluatedKey: result.LastEvaluatedKey || null,
+  };
+}
+
+async function deleteRecord(PK, SK) {
+  assertKey(PK, SK);
+  await documentClient.send(new DeleteCommand({
+    TableName: TABLE_NAME,
+    Key: { PK, SK },
+  }));
+}
+
+function safeObjectKey(userId, fileName) {
+  if (typeof userId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(userId)) {
+    throw new TypeError("A valid authenticated user ID is required.");
+  }
+  const cleanName = String(fileName || "upload").split(/[\\/]/).pop().replace(/[^A-Za-z0-9._-]/g, "_").slice(-120);
+  return `users/${userId}/${Date.now()}-${cleanName || "upload"}`;
+}
+
+async function createMediaUploadUrl({ userId, fileName, contentType }) {
+  if (typeof contentType !== "string" || !/^(image|video|audio)\/[A-Za-z0-9.+-]+$/.test(contentType)) {
+    throw new TypeError("Only image, video, and audio uploads are supported.");
+  }
+  const Key = safeObjectKey(userId, fileName);
+  const command = new PutObjectCommand({
+    Bucket: MEDIA_BUCKET,
+    Key,
+    ContentType: contentType,
+    Metadata: { owner: userId },
+  });
+  return {
+    key: Key,
+    uploadUrl: await getSignedUrl(s3Client, command, { expiresIn: 300 }),
+    expiresIn: 300,
+  };
+}
+
+async function createMediaDownloadUrl({ userId, key }) {
+  if (typeof userId !== "string" || !key?.startsWith(`users/${userId}/`)) {
+    throw new Error("You are not authorized to access this media.");
+  }
+  const command = new GetObjectCommand({ Bucket: MEDIA_BUCKET, Key: key });
+  return {
+    downloadUrl: await getSignedUrl(s3Client, command, { expiresIn: 300 }),
+    expiresIn: 300,
+  };
+}
+
+module.exports = {
+  getRecord,
+  putRecord,
+  queryPartition,
+  deleteRecord,
+  createMediaUploadUrl,
+  createMediaDownloadUrl,
+};
