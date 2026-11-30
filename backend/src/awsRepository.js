@@ -139,7 +139,7 @@ async function deleteMessageById(ownerId, chatId, messageId) {
 }
 
 function namedRecordSortKey(kind, id) {
-  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG", "WORKFLOW"].includes(kind) || typeof id !== "string" || !/^[A-Za-z0-9._:+-]{1,180}$/.test(id)) throw new TypeError("A valid record ID is required.");
+  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG", "WORKFLOW", "TEAM_MEMBER"].includes(kind) || typeof id !== "string" || !/^[A-Za-z0-9._:+-]{1,180}$/.test(id)) throw new TypeError("A valid record ID is required.");
   return kind + "#" + id;
 }
 
