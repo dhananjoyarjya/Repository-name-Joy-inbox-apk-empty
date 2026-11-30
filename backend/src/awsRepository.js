@@ -66,6 +66,34 @@ async function saveMessage(ownerId, chatId, message) {
   return item;
 }
 
+async function saveMessageIfAbsent(ownerId, chatId, message) {
+  if (!message || typeof message !== "object" || Array.isArray(message)) throw new TypeError("A message object is required.");
+  const messageId = message.messageId || message.id;
+  const timestamp = message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp || Date.now());
+  const PK = ownerPartition(ownerId);
+  const SK = messageSortKey(chatId, timestamp, messageId);
+  const item = { ...message, PK, SK, entityType: "MESSAGE", chatId: normalizeChatId(chatId), messageId, timestamp: timestamp.toISOString() };
+  const created = await createRecordIfAbsent(item);
+  return { created, item };
+}
+
+async function updateMessageById(ownerId, chatId, messageId, fields) {
+  const found = await findMessage(ownerId, chatId, messageId);
+  if (!found) return false;
+  await updateRecord(found.PK, found.SK, fields);
+  return true;
+}
+
+async function getDeletedChat(ownerId, chatId) {
+  return getRecord(ownerPartition(ownerId), "DELETED#" + normalizeChatId(chatId));
+}
+
+async function markChatDeleted(ownerId, chatId, fields = {}) {
+  const PK = ownerPartition(ownerId);
+  const SK = "DELETED#" + normalizeChatId(chatId);
+  await putRecord({ PK, SK, entityType: "DELETED_CHAT", ...fields });
+}
+
 async function claimSendRequest(ownerId, chatId, clientMessageId, payloadHash) {
   const PK = ownerPartition(ownerId);
   const SK = sendRequestSortKey(chatId, clientMessageId);
@@ -96,4 +124,4 @@ async function removeChat(ownerId, chatId) {
   } while (cursor);
 }
 
-module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, claimSendRequest, updateSendRequest, removeChat };
+module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, removeChat };
