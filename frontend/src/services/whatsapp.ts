@@ -358,26 +358,19 @@ export async function sendWhatsAppAttachment(
     }),
   ]);
   if (signal.aborted) throw new DOMException("Upload cancelled.", "AbortError");
-  const fileBase64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
-  const body = JSON.stringify({
-    to,
-    chatId,
-    type,
-    mimeType: file.type,
-    filename: file.name,
-    caption: caption.trim(),
-    clientMessageId,
-    source,
-    ...(replyContext ? {
-      ...replyContext,
-      contextMessageId: replyContext.replyToMessageId,
-    } : {}),
-    fileBase64,
+  const workspaceResponse = await fetch(`${API_URL.replace(/\/$/, "")}/me/workspace`, {
+    headers: { Authorization: `Bearer ${idToken}` }
   });
+  const workspace = await workspaceResponse.json().catch(() => ({})) as { error?: string; whatsappNumbers?: Array<{ phoneNumberId: string; status: string }> };
+  if (!workspaceResponse.ok) throw new Error(workspace.error || "Your workspace could not be loaded.");
+  const activeNumber = (workspace.whatsappNumbers || []).find(number => number.status === "active" && /^\d{5,32}$/.test(number.phoneNumberId));
+  if (!activeNumber) throw new Error("Connect a WhatsApp Business number before sending attachments.");
+  const fileBase64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
+  const body = JSON.stringify({ phoneNumberId: activeNumber.phoneNumberId, to, chatId, type, mimeType: file.type, filename: file.name, caption: caption.trim(), clientMessageId, fileBase64 });
 
   return new Promise<{ success: boolean; messageId?: string; pending?: boolean }>((resolve, reject) => {
     const request = new XMLHttpRequest();
-    const endpoint = `${API_URL.replace(/\/$/, "")}/send-media`;
+    const endpoint = `${API_URL.replace(/\/$/, "")}/customer/send-media`;
     request.open("POST", endpoint);
     request.setRequestHeader("Content-Type", "application/json");
     request.setRequestHeader("Authorization", `Bearer ${idToken}`);
