@@ -134,79 +134,28 @@ async function saveIncomingMessage(message, contactName) {
 }
 
 async function maybeSendGreeting(phone, inboundMessage) {
-  const db = getDb();
-  const settingsSnapshot = await db
-    .collection("users")
-    .doc(OWNER_UID)
-    .collection("settings")
-    .doc("greeting")
-    .get();
+  const settingsSnapshot = await getDb().collection("users").doc(OWNER_UID).collection("settings").doc("greeting").get();
   const settings = settingsSnapshot.exists ? settingsSnapshot.data() : {};
   const greetingText = String(settings.text || "").trim();
   if (!settings.enabled || !greetingText || greetingText.length > 1024) return;
 
-  const chatRef = db.collection("chats").doc(phone);
-  const inboundTime = Number(inboundMessage.timestamp)
-    ? new Date(Number(inboundMessage.timestamp) * 1000)
-    : new Date();
-  const isWithinServiceWindow =
-    inboundTime.getTime() <= Date.now() + 5 * 60 * 1000 &&
-    Date.now() - inboundTime.getTime() < 24 * 60 * 60 * 1000;
-
-  const claimed = await db.runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(chatRef);
-    if (!snapshot.exists || snapshot.data().greetingAttemptedFor) return false;
-    const deletionSnapshot = await transaction.get(db.collection("deletedChats").doc(phone));
-    if (shouldSuppressInbound(deletionSnapshot, inboundTime)) return false;
-
-    transaction.set(chatRef, {
-      greetingAttemptedFor: inboundMessage.id,
-      greetingStatus: isWithinServiceWindow ? "sending" : "outside_service_window",
-      greetingAttemptedAt: new Date(),
-      greetingLastError: isWithinServiceWindow
-        ? null
-        : "Greeting was not sent: the inbound message is outside the 24-hour service window."
-    }, { merge: true });
-    return true;
-  });
-  if (!claimed || !isWithinServiceWindow) return;
+  const inboundTime = Number(inboundMessage.timestamp) ? new Date(Number(inboundMessage.timestamp) * 1000) : new Date();
+  const isWithinServiceWindow = inboundTime.getTime() <= Date.now() + 5 * 60 * 1000 && Date.now() - inboundTime.getTime() < 24 * 60 * 60 * 1000;
+  const chat = await getChat(OWNER_UID, phone);
+  if (!chat || chat.greetingAttemptedFor) return;
+  const claimed = { greetingAttemptedFor: inboundMessage.id, greetingStatus: isWithinServiceWindow ? "sending" : "outside_service_window", greetingAttemptedAt: new Date().toISOString(), greetingLastError: isWithinServiceWindow ? null : "Greeting was not sent: the inbound message is outside the 24-hour service window." };
+  await saveChat(OWNER_UID, phone, claimed);
+  if (!isWithinServiceWindow) return;
 
   try {
     const result = await sendWhatsAppText(phone, greetingText);
     const timestamp = new Date();
-    await db.runTransaction(async (transaction) => {
-      const currentChat = await transaction.get(chatRef);
-      if (currentChat.data()?.greetingAttemptedFor !== inboundMessage.id) return;
-      const messageRef = chatRef.collection("messages").doc(result.messageId);
-      transaction.set(messageRef, {
-        messageId: result.messageId,
-        chatId: phone,
-        direction: "outgoing",
-        type: "text",
-        text: greetingText,
-        timestamp,
-        status: "sent",
-        source: "greeting",
-        sender: "owner"
-      });
-      transaction.set(chatRef, {
-        greetingStatus: "sent",
-        greetingSentAt: timestamp,
-        greetingLastError: null,
-        lastMessage: greetingText,
-        lastMessageAt: timestamp,
-        lastMessageDirection: "outgoing",
-        updatedAt: timestamp
-      }, { merge: true });
-    });
+    await saveMessage(OWNER_UID, phone, { messageId: result.messageId, chatId: phone, direction: "outgoing", type: "text", text: greetingText, timestamp, status: "sent", source: "greeting", sender: "owner" });
+    await saveChat(OWNER_UID, phone, { greetingStatus: "sent", greetingSentAt: timestamp.toISOString(), greetingLastError: null, lastMessage: greetingText, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
   } catch (error) {
     const message = String(error?.message || "Greeting could not be sent.").slice(0, 300);
     console.error("Greeting send failed:", message);
-    await chatRef.set({
-      greetingStatus: "failed",
-      greetingLastError: message,
-      greetingFailedAt: new Date()
-    }, { merge: true });
+    await saveChat(OWNER_UID, phone, { greetingStatus: "failed", greetingLastError: message, greetingFailedAt: new Date().toISOString() });
   }
 }
 
