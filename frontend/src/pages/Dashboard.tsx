@@ -1966,9 +1966,9 @@ export default function Dashboard() {
                       {connectionStatus.whatsapp.error && <small className="diagnostic-error">Error {connectionStatus.whatsapp.error.code}: {connectionStatus.whatsapp.error.message}</small>}
                     </div>
                     <div className="diagnostic-row">
-                      <span className="diagnostic-title">{connectionStatus.firestore.connected ? <CircleCheck size={17} /> : <CircleX size={17} />} Firestore</span>
-                      <strong>{connectionStatus.firestore.connected ? "Connected" : "Unavailable"}</strong>
-                      {connectionStatus.firestore.error && <small className="diagnostic-error">{connectionStatus.firestore.error}</small>}
+                      <span className="diagnostic-title">{connectionStatus.database.connected ? <CircleCheck size={17} /> : <CircleX size={17} />} Firestore</span>
+                      <strong>{connectionStatus.database.connected ? "Connected" : "Unavailable"}</strong>
+                      {connectionStatus.database.error && <small className="diagnostic-error">{connectionStatus.database.error}</small>}
                     </div>
                     <div className="diagnostic-row">
                       <span className="diagnostic-title">{connectionStatus.mediaStorage.configured ? <CircleCheck size={17} /> : <CircleX size={17} />} Media storage</span>
