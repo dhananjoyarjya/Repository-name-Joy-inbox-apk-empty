@@ -32,7 +32,7 @@ async function exchangeEmbeddedSignup({ code, wabaId, phoneNumberId }, options =
     error.statusCode = 400;
     throw error;
   }
-  const appId = process.env.META_APP_ID;
+  const appId = options.appId || process.env.META_APP_ID;
   if (typeof appId !== "string" || !/^\d{5,32}$/.test(appId)) {
     const error = new Error("META_APP_ID is not configured.");
     error.statusCode = 503;
