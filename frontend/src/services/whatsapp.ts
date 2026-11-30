@@ -385,7 +385,7 @@ export async function sendWhatsAppAttachment(
   });
   const workspace = await workspaceResponse.json().catch(() => ({})) as { error?: string; whatsappNumbers?: Array<{ phoneNumberId: string; status: string }> };
   if (!workspaceResponse.ok) throw new Error(workspace.error || "Your workspace could not be loaded.");
-  if (!/^\d{5,32}$/.test(phoneNumberId)) throw new Error("A valid WhatsApp phone number is required.");
+  const activeNumber = workspace.whatsappNumbers?.find((number) => number.status === "active");
   if (!activeNumber) throw new Error("Connect a WhatsApp Business number before sending attachments.");
   const fileBase64 = dataUrl.slice(dataUrl.indexOf(",") + 1);
   const body = JSON.stringify({ phoneNumberId: activeNumber.phoneNumberId, to, chatId, type, mimeType: file.type, filename: file.name, caption: caption.trim(), clientMessageId, fileBase64 });
