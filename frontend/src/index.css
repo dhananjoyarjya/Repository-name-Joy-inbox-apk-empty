@@ -2264,3 +2264,16 @@ html[data-theme="dark"] .app-shell [class*="border-gray-"] {
 @media (max-width: 760px) {
   .conversation-workspace { grid-template-columns: 1fr; gap: 9px; padding: 9px 12px; max-height: 260px; }
 }
+
+
+/* Approved WhatsApp template sender */
+.template-composer { position: relative; flex: 0 0 auto; padding: 5px 18px; border-bottom: 1px solid var(--border, #e7e9ee); background: var(--surface, #fff); }
+.template-toggle { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border, #dfe2e8); border-radius: 8px; padding: 6px 9px; background: var(--surface, #fff); color: inherit; font-size: 11px; font-weight: 650; cursor: pointer; }
+.template-panel { display: grid; gap: 8px; max-width: 540px; margin: 8px 0 5px; border: 1px solid var(--border, #dfe2e8); border-radius: 10px; padding: 11px; background: var(--surface, #fff); box-shadow: 0 8px 24px rgba(20, 30, 50, .08); }
+.template-panel header { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.template-panel label { display: grid; gap: 5px; color: var(--muted, #687080); font-size: 11px; }
+.template-panel select, .template-panel textarea { width: 100%; border: 1px solid var(--border, #dfe2e8); border-radius: 7px; padding: 7px 8px; background: var(--surface, #fff); color: inherit; font: inherit; font-size: 12px; }
+.template-panel textarea { resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.template-send { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; padding: 8px 10px; background: var(--accent, #2563eb); color: white; font-size: 12px; font-weight: 650; cursor: pointer; }
+.template-send:disabled { opacity: .5; cursor: not-allowed; }
+.workspace-success { margin: 0; color: #16803d; font-size: 11px; }
