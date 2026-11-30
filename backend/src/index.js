@@ -559,7 +559,7 @@ async function retrieveMessageMedia(event) {
   const params = event.queryStringParameters || {};
   const chatId = normalizePhoneNumber(params.chatId);
   const messageId = String(params.messageId || "");
-  if (!/^\d{6,20}$/.test(chatId) || !/^[a-zA-Z0-9_-]{1,180}$/.test(messageId)) return jsonResponse(event, 400, { error: "Valid chatId and messageId are required." });
+  if (!/^\d{6,20}$/.test(chatId) || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) return jsonResponse(event, 400, { error: "Valid chatId and messageId are required." });
   const message = await findMessage(owner.uid || owner.sub, chatId, messageId);
   if (!message || !message.mediaStoragePath) return jsonResponse(event, 404, { error: "Media is not available for this message." });
   const media = await getSignedMediaUrl(message.mediaStoragePath);
