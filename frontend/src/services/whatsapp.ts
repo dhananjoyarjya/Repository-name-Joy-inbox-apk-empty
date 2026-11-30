@@ -221,7 +221,7 @@ export async function updateWhatsAppChatState(
 
   const idToken = getAccessToken();
   const response = await fetch(
-    `${API_URL.replace(/\/$/, "")}/chat-state`,
+    `${API_URL.replace(/\/$/, "")}/customer/chat-state`,
     {
       method: "POST",
       headers: {
