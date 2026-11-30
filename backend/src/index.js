@@ -407,6 +407,17 @@ async function deleteChats(event) {
   for (const chatId of body.chatIds) {
     try {
       await markChatDeleted(ownerId, chatId, { deletedAt: new Date().toISOString(), deleting: true });
+      let cursor;
+      do {
+        const page = await listMessages(ownerId, chatId, { limit: 100, exclusiveStartKey: cursor });
+        for (const item of page.items) {
+          if (typeof item.mediaStoragePath === "string") {
+            try { await deleteMessageMedia(item.mediaStoragePath); }
+            catch (cleanupError) { console.error("Chat media cleanup failed:", cleanupError); }
+          }
+        }
+        cursor = page.lastEvaluatedKey;
+      } while (cursor);
       await removeChat(ownerId, chatId);
       await markChatDeleted(ownerId, chatId, { deletedAt: new Date().toISOString(), deleting: false });
       deletedChatIds.push(chatId);
