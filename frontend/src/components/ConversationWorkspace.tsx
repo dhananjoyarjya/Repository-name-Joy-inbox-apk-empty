@@ -20,15 +20,6 @@ export default function ConversationWorkspace({ chatId }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  async function refresh() {
-    try {
-      const value = await getConversationWorkspace(chatId);
-      setWorkspace(value);
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Workspace could not be loaded.");
-    }
-  }
-
   useEffect(() => {
     let active = true;
     setWorkspace(null);
