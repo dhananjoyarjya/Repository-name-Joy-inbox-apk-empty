@@ -1,5 +1,6 @@
 
 const crypto = require("crypto");
+const { CognitoIdentityProviderClient, AdminCreateUserCommand, AdminDisableUserCommand } = require("@aws-sdk/client-cognito-identity-provider");
 const { getFirebaseAdmin } = require("./firebase");
 const {
   getHeader,
@@ -128,7 +129,11 @@ async function authenticateOwner(event) {
     throw error;
   }
 
-  return decoded;
+  return { ...decoded, role: "owner" };
+}
+
+function requireOwnerRole(owner) {
+  if (owner.role !== "owner") { const error = new Error("Only the workspace owner can manage team members."); error.statusCode = 403; throw error; }
 }
 
 function decodePageCursor(value) {
@@ -573,6 +578,68 @@ async function retrieveMessageMedia(event) {
 
 
 
+
+async function getTeamMembers(event) {
+  const owner = await authenticateOwner(event);
+  requireOwnerRole(owner);
+  const page = await listNamedRecords(owner.uid || owner.sub, "TEAM_MEMBER", { limit: 100, ascending: false });
+  const members = page.items.map(({ PK, SK, entityType, ...item }) => item);
+  return jsonResponse(event, 200, { members });
+}
+
+async function inviteTeamMember(event) {
+  const owner = await authenticateOwner(event);
+  requireOwnerRole(owner);
+  const body = parseBody(event);
+  const email = String(body?.email || "").trim().toLowerCase();
+  const role = body?.role;
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254 || !["admin", "agent"].includes(role)) {
+    return jsonResponse(event, 400, { error: "Provide a valid email address and admin or agent role." });
+  }
+  const userPoolId = process.env.COGNITO_USER_POOL_ID;
+  if (!userPoolId) return jsonResponse(event, 503, { error: "Cognito User Pool ID is not configured." });
+  const client = new CognitoIdentityProviderClient({ region: process.env.AWS_REGION || "ap-south-1" });
+  let created;
+  try {
+    created = await client.send(new AdminCreateUserCommand({
+      UserPoolId: userPoolId,
+      Username: email,
+      UserAttributes: [{ Name: "email", Value: email }],
+      DesiredDeliveryMediums: ["EMAIL"]
+    }));
+  } catch (error) {
+    console.error("Cognito team invitation failed:", error);
+    return jsonResponse(event, 502, { error: error.name === "UsernameExistsException" ? "This email already has a Cognito account." : "Cognito could not create the team invitation. Check the Lambda IAM permissions." });
+  }
+  const sub = created.User?.Attributes?.find((item) => item.Name === "sub")?.Value;
+  if (!sub) return jsonResponse(event, 502, { error: "Cognito created the user but did not return a subject ID." });
+  const now = new Date().toISOString();
+  try {
+    await saveNamedRecord(owner.uid || owner.sub, "TEAM_MEMBER", sub, { email, role, status: "active", invitedAt: now, createdAt: now }, { createOnly: true });
+  } catch (error) {
+    await client.send(new AdminDisableUserCommand({ UserPoolId: userPoolId, Username: email })).catch((rollbackError) => console.error("Could not disable unrecorded team user:", rollbackError));
+    throw error;
+  }
+  return jsonResponse(event, 201, { success: true, member: { sub, email, role, status: "active", invitedAt: now } });
+}
+
+async function deactivateTeamMember(event) {
+  const owner = await authenticateOwner(event);
+  requireOwnerRole(owner);
+  const body = parseBody(event);
+  const sub = String(body?.memberSub || "");
+  if (!/^[0-9a-f-]{36}$/i.test(sub) || sub === process.env.COGNITO_OWNER_SUB) return jsonResponse(event, 400, { error: "A valid team member subject ID is required." });
+  const member = await getNamedRecord(owner.uid || owner.sub, "TEAM_MEMBER", sub);
+  if (!member) return jsonResponse(event, 404, { error: "Team member was not found." });
+  await saveNamedRecord(owner.uid || owner.sub, "TEAM_MEMBER", sub, { ...member, status: "disabled", disabledAt: new Date().toISOString() });
+  const userPoolId = process.env.COGNITO_USER_POOL_ID;
+  if (userPoolId) {
+    const client = new CognitoIdentityProviderClient({ region: process.env.AWS_REGION || "ap-south-1" });
+    await client.send(new AdminDisableUserCommand({ UserPoolId: userPoolId, Username: member.email }));
+  }
+  return jsonResponse(event, 200, { success: true });
+}
+
 async function getWorkflows(event) {
   const owner = await authenticateOwner(event);
   const page = await listNamedRecords(owner.uid || owner.sub, "WORKFLOW", { limit: 100, ascending: false });
@@ -986,6 +1053,20 @@ exports.handler = async (event) => {
 
 
 
+
+
+  if (path.endsWith("/team-members") && method === "GET") {
+    try { return await getTeamMembers(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Team members could not be loaded." }); }
+  }
+  if (path.endsWith("/team-members") && method === "POST") {
+    try { return await inviteTeamMember(event); }
+    catch (error) { console.error("Invite team member failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Team member could not be invited." }); }
+  }
+  if (path.endsWith("/team-members") && method === "DELETE") {
+    try { return await deactivateTeamMember(event); }
+    catch (error) { console.error("Deactivate team member failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Team member could not be deactivated." }); }
+  }
 
   if (method === "GET" && path.endsWith("/analytics")) {
     try { return await getWorkspaceAnalytics(event); }
