@@ -5,11 +5,12 @@ const { createWorkspaceChatStore } = require("../src/workspace-chat-store");
 const workspaceA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const workspaceB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const sent = [];
+let messageQueryItems = [];
 const client = {
   async send(command) {
     sent.push(command);
     if (command.constructor.name === "GetCommand") return { Item: { PK: command.input.Key.PK } };
-    if (command.constructor.name === "QueryCommand") return { Items: [{ messageId: "m1" }], LastEvaluatedKey: null };
+    if (command.constructor.name === "QueryCommand") return { Items: command.input.FilterExpression ? messageQueryItems : [{ messageId: "m1" }], LastEvaluatedKey: null };
     return {};
   }
 };
@@ -130,7 +131,7 @@ test("chat state updates require and retain the matching workspace index", async
 
 test("message pin updates are scoped to the workspace message record", async () => {
   sent.length = 0;
-  clientResults.push({ Items: [{ PK: `WORKSPACE#${workspaceA}#CHAT#919876543210`, SK: "MESSAGE#2026-11-30T00:00:00.000Z#msg1", messageId: "msg1", workspaceId: workspaceA, entityType: "WORKSPACE_MESSAGE" }] });
+  messageQueryItems = [{ PK: `WORKSPACE#${workspaceA}#CHAT#919876543210`, SK: "MESSAGE#2026-11-30T00:00:00.000Z#msg1", messageId: "msg1", workspaceId: workspaceA, entityType: "WORKSPACE_MESSAGE" }];
   const updated = await store.updateMessageState(workspaceA, "919876543210", "msg1", true);
   assert.equal(updated, true);
   assert.equal(sent.at(-1).input.ExpressionAttributeValues[":workspace"], workspaceA);
