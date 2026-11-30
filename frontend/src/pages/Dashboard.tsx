@@ -37,6 +37,7 @@ import {
   Settings,
   Sun,
   RefreshCw,
+  Zap,
   UsersRound,
   X,
 } from "lucide-react";
@@ -78,10 +79,11 @@ import QuickReplies from "../components/QuickReplies";
 import ConversationWorkspace from "../components/ConversationWorkspace";
 import TemplateComposer from "../components/TemplateComposer";
 import AnalyticsPanel from "../components/AnalyticsPanel";
+import AutomationPanel from "../components/AutomationPanel";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
 
 
-type View = "chats" | "contacts" | "replies" | "archived" | "settings" | "analytics";
+type View = "chats" | "contacts" | "replies" | "archived" | "settings" | "analytics" | "automations";
 type ChatFilter = "all" | "unread" | "pinned";
 type Theme = "light" | "dark" | "system";
 type ContactRequest = { name: string; phone: string };
@@ -1771,6 +1773,7 @@ export default function Dashboard() {
     { key: "archived", label: "Archived", icon: Archive },
     { key: "settings", label: "Settings", icon: Settings },
     { key: "analytics", label: "Analytics", icon: BarChart3 },
+    { key: "automations", label: "Automations", icon: Zap },
   ];
 
   const openConversation = view === "chats" && Boolean(selectedChat) && !mobileListOpen;
@@ -1825,7 +1828,7 @@ export default function Dashboard() {
             <div>
               <p className="eyebrow">Made by Dhananjoy</p>
               <h1>
-                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : view === "analytics" ? "Analytics" : "Settings"}
+                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : view === "analytics" ? "Analytics" : view === "automations" ? "Automations" : "Settings"}
               </h1>
             </div>
             <span className={`connection-indicator ${listError ? "offline" : ""}`} title="Conversation updates are refreshed from AWS">
@@ -1926,6 +1929,8 @@ export default function Dashboard() {
               />
             ) : view === "analytics" ? (
               <AnalyticsPanel />
+            ) : view === "automations" ? (
+              <AutomationPanel />
             ) : view === "settings" ? (
               <div className="settings-list">
                 <p className="settings-section-title">Appearance</p>
