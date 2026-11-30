@@ -1,4 +1,8 @@
-const { SecretsManagerClient, GetSecretValueCommand } = require("@aws-sdk/client-secrets-manager");
+const {
+  SecretsManagerClient,
+  GetSecretValueCommand,
+  CreateSecretCommand
+} = require("@aws-sdk/client-secrets-manager");
 
 let client;
 
@@ -28,6 +32,43 @@ function parseWhatsAppSecret(value, expectedPhoneNumberId) {
   return { accessToken, phoneNumberId };
 }
 
+function validateCredentialInput({ accessToken, phoneNumberId, workspaceId }) {
+  if (typeof accessToken !== "string" || accessToken.length < 20 || accessToken.length > 8192) {
+    throw new Error("A valid WhatsApp access token is required.");
+  }
+  if (typeof phoneNumberId !== "string" || !/^[0-9]{5,32}$/.test(phoneNumberId)) {
+    throw new Error("A valid Meta phone_number_id is required.");
+  }
+  if (typeof workspaceId !== "string" || !/^[a-f0-9]{32}$/.test(workspaceId)) {
+    throw new Error("A valid workspace ID is required.");
+  }
+  return { accessToken, phoneNumberId, workspaceId };
+}
+
+async function createWhatsAppCredentialSecret(input, options = {}) {
+  const credentials = validateCredentialInput(input || {});
+  const secretsClient = options.client || getSecretsClient();
+  const name = `joy-inbox/customers/${credentials.workspaceId}/whatsapp/${credentials.phoneNumberId}`;
+  const result = await secretsClient.send(new CreateSecretCommand({
+    Name: name,
+    Description: "Joy Inbox customer WhatsApp Cloud API credentials. Managed by the onboarding service.",
+    SecretString: JSON.stringify({
+      accessToken: credentials.accessToken,
+      phoneNumberId: credentials.phoneNumberId
+    }),
+    Tags: [
+      { Key: "Application", Value: "JoyInbox" },
+      { Key: "WorkspaceId", Value: credentials.workspaceId },
+      { Key: "PhoneNumberId", Value: credentials.phoneNumberId }
+    ]
+  }));
+  if (typeof result.ARN !== "string" ||
+      !/^arn:aws:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:[A-Za-z0-9/_+=.@-]+$/.test(result.ARN)) {
+    throw new Error("AWS Secrets Manager did not return a valid credential secret ARN.");
+  }
+  return { arn: result.ARN, name };
+}
+
 async function getWhatsAppCredentials(numberRecord, options = {}) {
   if (!numberRecord || numberRecord.status !== "active" ||
       typeof numberRecord.credentialSecretArn !== "string" ||
@@ -44,4 +85,9 @@ async function getWhatsAppCredentials(numberRecord, options = {}) {
   return parseWhatsAppSecret(result.SecretString, numberRecord.phoneNumberId);
 }
 
-module.exports = { parseWhatsAppSecret, getWhatsAppCredentials };
+module.exports = {
+  parseWhatsAppSecret,
+  validateCredentialInput,
+  createWhatsAppCredentialSecret,
+  getWhatsAppCredentials
+};
