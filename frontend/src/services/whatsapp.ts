@@ -564,3 +564,34 @@ export async function getActiveCustomerWhatsAppTemplates(): Promise<{
     templates: await getCustomerWhatsAppTemplates(active.phoneNumberId),
   };
 }
+
+export async function sendCustomerWhatsAppTemplate(input: {
+  phoneNumberId: string;
+  to: string;
+  templateName: string;
+  language: string;
+  components?: Array<Record<string, unknown>>;
+  clientMessageId?: string;
+}) {
+  if (!API_URL) throw new Error("AWS API URL is not configured.");
+  const token = getAccessToken();
+  if (!token) throw new Error("Please sign in again to send templates.");
+  if (!/^\d{5,32}$/.test(input.phoneNumberId) || !/^\+?\d{6,20}$/.test(input.to) ||
+      !/^[a-z0-9_]{1,512}$/.test(input.templateName) || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(input.language)) {
+    throw new Error("Template details or recipient are invalid.");
+  }
+  const clientMessageId = input.clientMessageId || crypto.randomUUID();
+  const response = await fetch(`${API_URL.replace(/\/$/, "")}/customer/send-template`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ ...input, clientMessageId }),
+  });
+  const result = await response.json().catch(() => ({})) as {
+    success?: boolean; messageId?: string; pending?: boolean; error?: string; retryable?: boolean;
+  };
+  if (!response.ok) throw new WhatsAppSendError(result.error || "Template could not be sent.", result.retryable !== false);
+  if (result.success !== true || (typeof result.messageId !== "string" && result.pending !== true)) {
+    throw new Error("The server did not confirm the template send.");
+  }
+  return { success: true, messageId: result.messageId, pending: result.pending, clientMessageId };
+}
