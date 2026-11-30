@@ -571,6 +571,38 @@ async function retrieveMessageMedia(event) {
 
 
 
+
+async function getWorkspaceAnalytics(event) {
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid || owner.sub;
+  const chats = [];
+  let cursor;
+  let pages = 0;
+  do {
+    const page = await listChats(ownerId, { limit: 100, exclusiveStartKey: cursor });
+    chats.push(...page.items);
+    cursor = page.lastEvaluatedKey;
+    pages += 1;
+  } while (cursor && pages < 10);
+  const now = Date.now();
+  const sevenDaysAgo = now - 7 * 24 * 60 * 60 * 1000;
+  const counts = {
+    conversations: chats.length,
+    unreadConversations: chats.filter((chat) => Number(chat.unreadCount || 0) > 0).length,
+    unreadMessages: chats.reduce((sum, chat) => sum + Math.max(0, Number(chat.unreadCount || 0)), 0),
+    pinned: chats.filter((chat) => chat.pinned === true).length,
+    archived: chats.filter((chat) => chat.archived === true).length,
+    open: chats.filter((chat) => (chat.status || "open") === "open" && chat.archived !== true).length,
+    pending: chats.filter((chat) => chat.status === "pending").length,
+    resolved: chats.filter((chat) => chat.status === "resolved").length,
+    activeLast7Days: chats.filter((chat) => {
+      const value = chat.lastMessageAt instanceof Date ? chat.lastMessageAt.getTime() : new Date(chat.lastMessageAt || 0).getTime();
+      return Number.isFinite(value) && value >= sevenDaysAgo && value <= now;
+    }).length
+  };
+  return jsonResponse(event, 200, { counts, partial: Boolean(cursor), generatedAt: new Date().toISOString() });
+}
+
 async function getWhatsAppTemplates(event) {
   await authenticateOwner(event);
   const templates = await listWhatsAppTemplates();
