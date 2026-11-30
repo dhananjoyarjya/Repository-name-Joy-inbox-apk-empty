@@ -102,3 +102,17 @@ test("contact deletion uses the selected workspace partition", async () => {
     PK: `WORKSPACE#${workspaceB}#CONTACTS`, SK: "CONTACT#919876543210"
   });
 });
+
+
+test("Quick Replies are isolated to each workspace", async () => {
+  const reply = await store.saveQuickReply(workspaceA, { title: "Hello", shortcut: "hi", message: "Hello there" });
+  assert.equal(reply.PK, `WORKSPACE#${workspaceA}#QUICK_REPLIES`);
+  assert.equal(reply.SK, `QUICK_REPLY#${reply.id}`);
+  assert.equal(reply.workspaceId, workspaceA);
+  await store.saveQuickReply(workspaceB, { id: reply.id, title: "Other", shortcut: "other", message: "Other workspace" });
+  assert.notEqual(sent.at(-1).input.Item.PK, reply.PK);
+  await store.listQuickReplies(workspaceA, { limit: 20 });
+  assert.equal(sent.at(-1).input.ExpressionAttributeValues[":pk"], `WORKSPACE#${workspaceA}#QUICK_REPLIES`);
+  await store.deleteQuickReply(workspaceB, reply.id);
+  assert.deepEqual(sent.at(-1).input.Key, { PK: `WORKSPACE#${workspaceB}#QUICK_REPLIES`, SK: `QUICK_REPLY#${reply.id}` });
+});
