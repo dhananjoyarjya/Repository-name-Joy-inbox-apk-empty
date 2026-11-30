@@ -169,19 +169,19 @@ function safeObjectKey(userId, fileName) {
 }
 
 async function createMessageMediaDownloadUrl(key) {
-  if (typeof key !== "string" || !/^messages\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key)) throw new Error("Media reference is invalid.");
+  if (typeof key !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key)) throw new Error("Media reference is invalid.");
   const command = new GetObjectCommand({ Bucket: MEDIA_BUCKET, Key: key });
   return { downloadUrl: await getSignedUrl(s3Client, command, { expiresIn: 300 }), expiresIn: 300 };
 }
 
 async function putMediaObject({ key, buffer, contentType, filename }) {
-  if (typeof key !== "string" || !/^messages\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key) || !Buffer.isBuffer(buffer) || !buffer.length) throw new TypeError("A valid media object is required.");
+  if (typeof key !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key) || !Buffer.isBuffer(buffer) || !buffer.length) throw new TypeError("A valid media object is required.");
   await s3Client.send(new PutObjectCommand({ Bucket: MEDIA_BUCKET, Key: key, Body: buffer, ContentType: contentType, Metadata: { originalname: String(filename || "").slice(0, 180) } }));
   return { storagePath: key, mimeType: contentType, size: buffer.length };
 }
 
 async function deleteMediaObject(key) {
-  if (typeof key !== "string" || !/^messages\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key)) return;
+  if (typeof key !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key)) return;
   await s3Client.send(new DeleteObjectCommand({ Bucket: MEDIA_BUCKET, Key: key }));
 }
 
