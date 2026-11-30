@@ -80,6 +80,23 @@ function createWorkspaceChatStore({ client, tableName }) {
         Key: { PK: `WORKSPACE#${workspaceId}#QUICK_REPLIES`, SK: `QUICK_REPLY#${id}` }
       }));
     },
+    async updateChatState(workspaceId, chatId, updates) {
+      const key = workspaceOwnerIndexKey(workspaceId, chatId);
+      const names = {};
+      const values = { ":workspace": workspaceId, ":now": new Date().toISOString() };
+      const sets = [];
+      for (const [field, value] of Object.entries(updates)) {
+        const name = `#${field}`, token = `:${field}`;
+        names[name] = field; values[token] = value; sets.push(`${name} = ${token}`);
+      }
+      sets.push("#updatedAt = :now"); names["#updatedAt"] = "updatedAt";
+      await client.send(new UpdateCommand({ TableName: table, Key: key,
+        UpdateExpression: `SET ${sets.join(", ")}`,
+        ConditionExpression: "workspaceId = :workspace AND entityType = :entity",
+        ExpressionAttributeNames: names,
+        ExpressionAttributeValues: { ...values, ":entity": "WORKSPACE_CHAT_INDEX" }
+      }));
+    },
     async getChat(workspaceId, chatId) {
       const result = await client.send(new GetCommand({
         TableName: table, Key: workspaceChatKey(workspaceId, chatId), ConsistentRead: true
