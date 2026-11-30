@@ -75,6 +75,7 @@ import {
 import { mergeChatMessages } from "../services/messageReconciliation";
 import QuickReplies from "../components/QuickReplies";
 import ConversationWorkspace from "../components/ConversationWorkspace";
+import TemplateComposer from "../components/TemplateComposer";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
 
 
@@ -2243,6 +2244,7 @@ export default function Dashboard() {
               )}
 
               <ConversationWorkspace chatId={selectedChat.id} />
+              <TemplateComposer chatId={selectedChat.id} to={selectedChat.customerPhone} />
               <section
                 ref={messageHistoryRef}
                 className="message-history"
