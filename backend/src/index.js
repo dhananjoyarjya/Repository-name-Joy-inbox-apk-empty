@@ -26,7 +26,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, deleteMessageById } = require("./awsRepository");
+const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById } = require("./awsRepository");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -323,7 +323,7 @@ async function updateChatState(event) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "A chat state object is required." });
   const chatId = normalizePhoneNumber(body.chatId);
   const fields = ["pinned", "archived", "markRead"];
-  if (typeof body.chatId !== "string" || !/^\\+?\\d{6,20}$/.test(body.chatId) || !chatId) return jsonResponse(event, 400, { error: "A valid chatId is required." });
+  if (typeof body.chatId !== "string" || !/^\+?\d{6,20}$/.test(body.chatId) || !chatId) return jsonResponse(event, 400, { error: "A valid chatId is required." });
   const updates = {};
   for (const field of fields) {
     if (Object.hasOwn(body, field)) {
@@ -343,7 +343,7 @@ async function updateMessageState(event) {
   const owner = await authenticateOwner(event);
   const ownerId = owner.uid || owner.sub;
   const body = parseBody(event);
-  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 3 || typeof body.chatId !== "string" || !/^\\d{6,20}$/.test(body.chatId) || typeof body.messageId !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(body.messageId) || typeof body.pinned !== "boolean") {
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 3 || typeof body.chatId !== "string" || !/^\d{6,20}$/.test(body.chatId) || typeof body.messageId !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(body.messageId) || typeof body.pinned !== "boolean") {
     return jsonResponse(event, 400, { error: "Valid chatId, messageId, and pinned fields are required." });
   }
   const updated = await updateMessageById(ownerId, body.chatId, body.messageId, { pinned: body.pinned, pinnedAt: body.pinned ? new Date().toISOString() : null });
@@ -355,7 +355,7 @@ async function deleteMessages(event) {
   const owner = await authenticateOwner(event);
   const ownerId = owner.uid || owner.sub;
   const body = parseBody(event);
-  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 2 || typeof body.chatId !== "string" || !/^\\d{6,20}$/.test(body.chatId) || !Array.isArray(body.messageIds) || body.messageIds.length < 1 || body.messageIds.length > 50 || body.messageIds.some((id) => typeof id !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(id)) || new Set(body.messageIds).size !== body.messageIds.length) {
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 2 || typeof body.chatId !== "string" || !/^\d{6,20}$/.test(body.chatId) || !Array.isArray(body.messageIds) || body.messageIds.length < 1 || body.messageIds.length > 50 || body.messageIds.some((id) => typeof id !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(id)) || new Set(body.messageIds).size !== body.messageIds.length) {
     return jsonResponse(event, 400, { error: "Provide a valid chat ID and 1 to 50 unique message IDs." });
   }
   const chat = await getChat(ownerId, body.chatId);
