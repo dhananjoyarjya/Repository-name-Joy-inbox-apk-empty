@@ -25,7 +25,7 @@ test("exchanges signup code and verifies phone belongs to selected WABA", async 
     code: "AQD-valid-one-time-code",
     wabaId: "999999999999999",
     phoneNumberId: "123456789012345"
-  }, { appSecret: "s".repeat(32), fetch: fakeFetch });
+  }, { appId: "123456789012345", appSecret: "s".repeat(32), fetch: fakeFetch });
   assert.equal(result.wabaId, "999999999999999");
   assert.equal(result.phoneNumberId, "123456789012345");
   assert.equal(result.displayPhoneNumber, "+1 555 0100");
@@ -56,6 +56,7 @@ test("rejects malformed authorization codes before network calls", async () => {
   let called = false;
   await assert.rejects(
     exchangeEmbeddedSignup({ code: "bad code", wabaId: "999999999999999", phoneNumberId: "123456789012345" }, {
+      appId: "123456789012345",
       appSecret: "s".repeat(32),
       fetch: async () => { called = true; }
     }),
