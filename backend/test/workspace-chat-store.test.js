@@ -81,3 +81,24 @@ test("workspace outbound send claims are isolated and create-only", async () => 
   await store.claimSendRequest(workspaceB, "919876543210", id, hash);
   assert.notEqual(sent.at(-1).input.Item.PK, command.input.Item.PK);
 });
+
+
+test("contacts are stored and listed in separate workspace partitions", async () => {
+  await store.upsertContact(workspaceA, "+919876543210", "A contact", { email: "a@example.com", source: "local" });
+  const put = sent.at(-1);
+  assert.equal(put.input.Item.PK, `WORKSPACE#${workspaceA}#CONTACTS`);
+  assert.equal(put.input.Item.SK, "CONTACT#919876543210");
+  assert.equal(put.input.Item.workspaceId, workspaceA);
+  await store.upsertContact(workspaceB, "+919876543210", "B contact");
+  assert.notEqual(sent.at(-1).input.Item.PK, put.input.Item.PK);
+  await store.listContacts(workspaceA, { limit: 25 });
+  assert.equal(sent.at(-1).input.ExpressionAttributeValues[":pk"], `WORKSPACE#${workspaceA}#CONTACTS`);
+  assert.equal(sent.at(-1).input.Limit, 25);
+});
+
+test("contact deletion uses the selected workspace partition", async () => {
+  await store.deleteContact(workspaceB, "919876543210");
+  assert.deepEqual(sent.at(-1).input.Key, {
+    PK: `WORKSPACE#${workspaceB}#CONTACTS`, SK: "CONTACT#919876543210"
+  });
+});
