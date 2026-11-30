@@ -593,7 +593,7 @@ async function inviteTeamMember(event) {
   const body = parseBody(event);
   const email = String(body?.email || "").trim().toLowerCase();
   const role = body?.role;
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || email.length > 254 || !["admin", "agent"].includes(role)) {
+  if (!/^[^\s@]+@[^\s@]+\\.[^\s@]+$/.test(email) || email.length > 254 || !["admin", "agent"].includes(role)) {
     return jsonResponse(event, 400, { error: "Provide a valid email address and admin or agent role." });
   }
   const userPoolId = process.env.COGNITO_USER_POOL_ID;
