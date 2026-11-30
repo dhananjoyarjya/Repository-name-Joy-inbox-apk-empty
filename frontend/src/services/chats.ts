@@ -18,7 +18,7 @@ async function requestAws<T>(path: string): Promise<T> {
   const user = auth.currentUser;
   if (!user) throw new Error("Please sign in again.");
   const token = await user.getIdToken();
-  const response = await fetch(API_URL.replace(/\\/$/, "") + path, { headers: { Authorization: "Bearer " + token } });
+  const response = await fetch(API_URL.replace(/\/$/, "") + path, { headers: { Authorization: "Bearer " + token } });
   const result = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(result.error || "AWS data could not be loaded.");
   return result as T;
@@ -61,7 +61,7 @@ export function listenToChats(callback: (chats: Chat[], cursor: string | null, h
 export async function loadOlderChats(cursor: string) {
   const query = new URLSearchParams({ limit: String(CHAT_PAGE_SIZE), cursor });
   const page = await requestAws<{ chats: Chat[]; nextCursor: string | null }>("/chats?" + query.toString());
-  const chats = [...page.chats].sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime());
+  const chats = [...page.chats].sort((a, b) => timestampValue(b.lastMessageAt) - timestampValue(a.lastMessageAt));
   return { chats, cursor: page.nextCursor || cursor, hasOlder: Boolean(page.nextCursor) };
 }
 
