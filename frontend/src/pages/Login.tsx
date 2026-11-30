@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { ShieldCheck, MessageCircle } from "lucide-react";
-import { loginWithCognito } from "../services/auth";
+import { loginWithCognito, signupWithCognito } from "../services/auth";
 
 export default function Login() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function handleLogin() {
+  async function handleSignup() {\n    setError("");\n    setLoading(true);\n    try { await signupWithCognito(); }\n    catch (signupError) {\n      console.error("Cognito sign-up could not start:", signupError);\n      setError(signupError instanceof Error ? signupError.message : "Account creation could not start. Please try again.");\n      setLoading(false);\n    }\n  }\n\n  async function handleLogin() {
     setError("");
     setLoading(true);
     try {
@@ -25,7 +25,7 @@ export default function Login() {
           <MessageCircle size={34} />
         </div>
         <h1 className="text-3xl font-bold text-[#075e54]">JOY INBOX</h1>
-        <p className="mt-2 text-sm text-gray-500">Sign in securely to your customer support inbox</p>
+        <p className="mt-2 text-sm text-gray-500">Create or access your customer messaging workspace</p>
 
         {error && <p role="alert" className="mt-5 rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</p>}
 
