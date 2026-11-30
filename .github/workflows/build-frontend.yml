@@ -2,6 +2,13 @@ name: Build Joy Inbox frontend
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - aws-only-migration
+      - workspace-isolation-integration
+    paths:
+      - "frontend/**"
+      - ".github/workflows/build-frontend.yml"
   push:
     branches:
       - main
