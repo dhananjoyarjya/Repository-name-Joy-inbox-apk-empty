@@ -36,6 +36,25 @@ async function storeTenantWhatsAppCredentials(tenantId, credentials, metadata) {
   const phoneNumberId = validateAssetId(metadata.phoneNumberId, "phone number ID");
   const wabaId = validateAssetId(metadata.wabaId, "WhatsApp Business Account ID");
   if (!credentials || typeof credentials.accessToken !== "string" || credentials.accessToken.length < 20) throw new TypeError("A valid WhatsApp business token is required.");
+  const reverseKey = { PK: "META_PHONE#" + phoneNumberId, SK: "TENANT" };
+  const existingMap = await getRecord(reverseKey.PK, reverseKey.SK);
+  if (existingMap && existingMap.tenantId !== id) {
+    const conflict = new Error("This WhatsApp phone number is already connected to another Joy Inbox workspace.");
+    conflict.statusCode = 409;
+    throw conflict;
+  }
+  if (!existingMap) {
+    const created = await createRecordIfAbsent({ ...reverseKey, entityType: "META_PHONE_TENANT", tenantId: id, phoneNumberId });
+    if (!created) {
+      const racedMap = await getRecord(reverseKey.PK, reverseKey.SK);
+      if (racedMap?.tenantId !== id) {
+        const conflict = new Error("This WhatsApp phone number is already connected to another Joy Inbox workspace.");
+        conflict.statusCode = 409;
+        throw conflict;
+      }
+    }
+  }
+
   const name = secretName(id);
   const secretPayload = JSON.stringify({ accessToken: credentials.accessToken, tokenType: credentials.tokenType || "bearer", storedAt: new Date().toISOString() });
   try {
@@ -65,16 +84,6 @@ async function storeTenantWhatsAppCredentials(tenantId, credentials, metadata) {
     secretName: name,
     connectedAt: new Date().toISOString()
   };
-
-  const reverseKey = { PK: "META_PHONE#" + phoneNumberId, SK: "TENANT" };
-  const existingMap = await getRecord(reverseKey.PK, reverseKey.SK);
-  if (existingMap && existingMap.tenantId !== id) {
-    const conflict = new Error("This WhatsApp phone number is already connected to another Joy Inbox workspace.");
-    conflict.statusCode = 409;
-    throw conflict;
-  }
-  if (!existingMap) await createRecordIfAbsent({ ...reverseKey, entityType: "META_PHONE_TENANT", tenantId: id, phoneNumberId });
-  else await putRecord({ ...reverseKey, entityType: "META_PHONE_TENANT", tenantId: id, phoneNumberId });
 
   await putRecord(connection);
   return sanitizeConnection(connection);
