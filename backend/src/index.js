@@ -567,6 +567,86 @@ async function retrieveMessageMedia(event) {
   return jsonResponse(event, 200, media);
 }
 
+
+function validateChatId(value) {
+  const chatId = normalizePhoneNumber(value);
+  if (!/^\\d{6,20}$/.test(chatId)) {
+    const error = new Error("A valid conversation phone number is required.");
+    error.statusCode = 400;
+    throw error;
+  }
+  return chatId;
+}
+
+async function getChatWorkspace(event) {
+  const owner = await authenticateOwner(event);
+  const chatId = validateChatId((event.queryStringParameters || {}).chatId);
+  const chat = await getChat(owner.uid || owner.sub, chatId);
+  if (!chat) return jsonResponse(event, 404, { error: "Conversation was not found." });
+  const page = await listNamedRecords(owner.uid || owner.sub, "NOTE", { limit: 100, ascending: false });
+  const notes = page.items
+    .filter((item) => item.chatId === chatId)
+    .map(({ PK, SK, entityType, ...item }) => item)
+    .sort((a, b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+  return jsonResponse(event, 200, {
+    chatId,
+    status: ["open", "pending", "resolved"].includes(chat.status) ? chat.status : "open",
+    tags: Array.isArray(chat.tags) ? chat.tags : [],
+    notes
+  });
+}
+
+async function updateChatWorkspace(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "Conversation updates are required." });
+  const chatId = validateChatId(body.chatId);
+  const fields = {};
+  if (Object.hasOwn(body, "status")) {
+    if (!["open", "pending", "resolved"].includes(body.status)) return jsonResponse(event, 400, { error: "Status must be open, pending, or resolved." });
+    fields.status = body.status;
+  }
+  if (Object.hasOwn(body, "tags")) {
+    if (!Array.isArray(body.tags) || body.tags.length > 10 || body.tags.some((tag) => typeof tag !== "string" || !tag.trim() || tag.trim().length > 24 || !/^[\\p{L}\\p{N} _-]+$/u.test(tag.trim())) ) {
+      return jsonResponse(event, 400, { error: "Provide up to 10 valid tags (24 characters maximum each)." });
+    }
+    fields.tags = [...new Set(body.tags.map((tag) => tag.trim().toLowerCase()))];
+  }
+  if (!Object.keys(fields).length || Object.keys(body).some((key) => !["chatId", "status", "tags"].includes(key))) {
+    return jsonResponse(event, 400, { error: "Provide only a valid status and/or tags update." });
+  }
+  fields.updatedAt = new Date().toISOString();
+  const updated = await updateChatFields(owner.uid || owner.sub, chatId, fields);
+  return jsonResponse(event, updated ? 200 : 404, updated ? { success: true, ...fields } : { error: "Conversation was not found." });
+}
+
+async function createChatNote(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  const chatId = validateChatId(body?.chatId);
+  const noteText = String(body?.text || "").trim();
+  if (!noteText || noteText.length > 2000) return jsonResponse(event, 400, { error: "A note of 1 to 2,000 characters is required." });
+  if (!await getChat(owner.uid || owner.sub, chatId)) return jsonResponse(event, 404, { error: "Conversation was not found." });
+  const id = crypto.randomUUID();
+  const createdAt = new Date().toISOString();
+  await saveNamedRecord(owner.uid || owner.sub, "NOTE", id, {
+    chatId, text: noteText, authorSub: owner.sub || owner.uid || "",
+    authorEmail: String(owner.email || "").slice(0, 254), createdAt
+  }, { createOnly: true });
+  return jsonResponse(event, 201, { success: true, note: { id, chatId, text: noteText, authorEmail: String(owner.email || ""), createdAt } });
+}
+
+async function deleteChatNote(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  const noteId = String(body?.noteId || "");
+  if (!/^[0-9a-f-]{36}$/i.test(noteId)) return jsonResponse(event, 400, { error: "A valid note ID is required." });
+  const note = await getNamedRecord(owner.uid || owner.sub, "NOTE", noteId);
+  if (!note || note.chatId !== validateChatId(body.chatId)) return jsonResponse(event, 404, { error: "Note was not found." });
+  await deleteNamedRecord(owner.uid || owner.sub, "NOTE", noteId);
+  return jsonResponse(event, 200, { success: true });
+}
+
 async function getConnectionStatus(event) {
   const owner = await authenticateOwner(event);
   const whatsapp = await checkWhatsAppConnection();
@@ -778,6 +858,28 @@ exports.handler = async (event) => {
           : "Media could not be retrieved."
       });
     }
+  }
+
+
+  if (method === "GET" && path.endsWith("/chat-workspace")) {
+    try { return await getChatWorkspace(event); }
+    catch (error) { console.error("Load conversation workspace failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Conversation workspace could not be loaded." }); }
+  }
+  if (method === "POST" && path.endsWith("/chat-workspace")) {
+    try { return await updateChatWorkspace(event); }
+    catch (error) { console.error("Update conversation workspace failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Conversation workspace could not be updated." }); }
+  }
+  if (method === "GET" && path.endsWith("/notes")) {
+    try { return await getChatWorkspace({ ...event, queryStringParameters: event.queryStringParameters || {} }); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Notes could not be loaded." }); }
+  }
+  if (method === "POST" && path.endsWith("/notes")) {
+    try { return await createChatNote(event); }
+    catch (error) { console.error("Create note failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Note could not be created." }); }
+  }
+  if (method === "DELETE" && path.endsWith("/notes")) {
+    try { return await deleteChatNote(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Note could not be deleted." }); }
   }
 
   if (method === "GET" && path.endsWith("/status")) {
