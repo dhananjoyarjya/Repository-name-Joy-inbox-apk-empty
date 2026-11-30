@@ -6,6 +6,7 @@ const {
   QueryCommand,
   DeleteCommand,
   UpdateCommand,
+  ScanCommand,
 } = require("@aws-sdk/lib-dynamodb");
 const {
   S3Client,
@@ -160,12 +161,16 @@ async function deleteRecord(PK, SK) {
   }));
 }
 
-function safeObjectKey(userId, fileName) {
-  if (typeof userId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(userId)) {
-    throw new TypeError("A valid authenticated user ID is required.");
-  }
-  const cleanName = String(fileName || "upload").split(/[\\/]/).pop().replace(/[^A-Za-z0-9._-]/g, "_").slice(-120);
-  return `users/${userId}/${Date.now()}-${cleanName || "upload"}`;
+async function scanRecords(filterExpression, expressionAttributeNames, expressionAttributeValues, limit = 100, exclusiveStartKey) {
+  const result = await documentClient.send(new ScanCommand({
+    TableName: TABLE_NAME,
+    FilterExpression: filterExpression,
+    ExpressionAttributeNames,
+    ExpressionAttributeValues,
+    Limit: Math.min(limit, 100),
+    ...(exclusiveStartKey ? { ExclusiveStartKey: exclusiveStartKey } : {})
+  }));
+  return { items: result.Items || [], lastEvaluatedKey: result.LastEvaluatedKey || null };
 }
 
 async function createMessageMediaDownloadUrl(key) {
@@ -185,35 +190,6 @@ async function deleteMediaObject(key) {
   await s3Client.send(new DeleteObjectCommand({ Bucket: MEDIA_BUCKET, Key: key }));
 }
 
-async function createMediaUploadUrl({ userId, fileName, contentType }) {
-  if (typeof contentType !== "string" || !/^(image|video|audio)\/[A-Za-z0-9.+-]+$/.test(contentType)) {
-    throw new TypeError("Only image, video, and audio uploads are supported.");
-  }
-  const Key = safeObjectKey(userId, fileName);
-  const command = new PutObjectCommand({
-    Bucket: MEDIA_BUCKET,
-    Key,
-    ContentType: contentType,
-    Metadata: { owner: userId },
-  });
-  return {
-    key: Key,
-    uploadUrl: await getSignedUrl(s3Client, command, { expiresIn: 300 }),
-    expiresIn: 300,
-  };
-}
-
-async function createMediaDownloadUrl({ userId, key }) {
-  if (typeof userId !== "string" || !key?.startsWith(`users/${userId}/`)) {
-    throw new Error("You are not authorized to access this media.");
-  }
-  const command = new GetObjectCommand({ Bucket: MEDIA_BUCKET, Key: key });
-  return {
-    downloadUrl: await getSignedUrl(s3Client, command, { expiresIn: 300 }),
-    expiresIn: 300,
-  };
-}
-
 module.exports = {
   getRecord,
   putRecord,
@@ -223,8 +199,7 @@ module.exports = {
   decrementCounter,
   queryPartition,
   deleteRecord,
-  createMediaUploadUrl,
-  createMediaDownloadUrl,
+  scanRecords,
   createMessageMediaDownloadUrl,
   putMediaObject,
   deleteMediaObject,

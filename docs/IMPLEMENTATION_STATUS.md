@@ -7,6 +7,10 @@
 - Backend 13-test baseline plus billing tests
 - Frontend production build
 - Frontend 3-test suite
+- Backend 21-test suite
+- Frontend dependency audit: 0 vulnerabilities
+- Backend dependency audit: 0 vulnerabilities
+- Frontend production build
 
 ## Implemented but not verified
 
@@ -36,3 +40,5 @@
 - Verified Razorpay webhook subscription state transitions.
 - Cloudflare production deployment approval.
 - Meta and Razorpay live end-to-end tests.
+- Real Razorpay test-mode checkout and webhook payload replay evidence are blocked by missing test keys and plan IDs.
+- AWS resource and Lambda Function URL live verification are blocked by unavailable AWS credentials.

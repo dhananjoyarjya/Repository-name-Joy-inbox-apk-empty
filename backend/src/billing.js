@@ -2,6 +2,7 @@
 
 const crypto = require("crypto");
 const { getNamedRecord, saveNamedRecord, listNamedRecords } = require("./awsRepository");
+const { scanRecords } = require("./awsStorage");
 const { getPlan, resolveSubscriptionStatus, getMonthlyUsagePeriod } = require("./subscriptionPolicy");
 
 function verifyRazorpaySignature(body, signature, secret) {
@@ -59,7 +60,7 @@ async function revokeFreeAccess(admin, tenantId, reason = "") {
     throw error;
   }
   await saveNamedRecord(tenantId, "ENTITLEMENT", "current", {
-    tenantId, type: "admin_free", status: "revoked", planId: "lite",
+    tenantId, type: "admin_free", status: "revoked",
     revokedBy: String(admin.sub || admin.uid || ""), revokedReason: String(reason || "").slice(0, 1000),
     revokedAt: new Date().toISOString()
   });
@@ -75,8 +76,16 @@ async function listCustomers(owner) {
     error.statusCode = 403;
     throw error;
   }
-  const page = await listNamedRecords(owner.tenantId, "WORKSPACE", { limit: 100, ascending: false });
-  return page.items;
+  const page = await scanRecords(
+    "entityType = :workspace",
+    { "#entityType": "entityType" },
+    { ":workspace": "WORKSPACE" },
+    100
+  );
+  return page.items.map((item) => {
+    const { PK, SK, ...customer } = item;
+    return customer;
+  });
 }
 
 module.exports = {

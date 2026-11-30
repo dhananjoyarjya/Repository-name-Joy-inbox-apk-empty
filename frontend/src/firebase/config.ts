@@ -1,4 +1,4 @@
-import { initializeApp, getApps, getApp } from "firebase/app";
+import { initializeApp, getApps, getApp } from "@firebase/app";
 import { getCurrentCognitoUser } from "../services/cognitoSession";
 
 const firebaseConfig = {

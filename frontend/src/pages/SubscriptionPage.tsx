@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Check, Loader2, MessageCircle } from "lucide-react";
-import { getSubscriptionOverview, startFreeTrial, type SubscriptionOverview, type SubscriptionPlan } from "../services/subscription";
+import { getSubscriptionOverview, startFreeTrial, createRazorpaySubscription, verifyRazorpayCheckout, type SubscriptionOverview, type SubscriptionPlan } from "../services/subscription";
 
 function formatStorage(bytes: number) {
   return bytes >= 1024 ** 3 ? `${bytes / 1024 ** 3} GB` : `${Math.round(bytes / 1024 ** 2)} MB`;
@@ -37,6 +37,40 @@ export default function SubscriptionPage() {
       navigate("/", { replace: true });
     } catch (requestError) {
       setError(requestError instanceof Error ? requestError.message : "The free trial could not be started.");
+      setStarting(false);
+    }
+  }
+
+  async function handlePaidCheckout() {
+    setError("");
+    setStarting(true);
+    try {
+      const result = await createRazorpaySubscription(selected, "monthly");
+      const Razorpay = window.Razorpay;
+      if (!Razorpay) {
+        throw new Error("Razorpay Checkout could not load. Contact support and do not retry payment.");
+      }
+      await new Promise<void>((resolve, reject) => {
+        const checkout = new Razorpay({
+          key: result.keyId,
+          subscription_id: result.subscriptionId,
+          name: "JOY INBOX",
+          description: selected + " monthly subscription",
+          handler: async (response) => {
+            try {
+              await verifyRazorpayCheckout(result.subscriptionId, response.razorpay_payment_id, response.razorpay_signature);
+              resolve();
+            } catch (verificationError) {
+              reject(verificationError);
+            }
+          },
+          modal: { ondismiss: () => reject(new Error("Payment checkout was cancelled.")) }
+        });
+        checkout.open();
+      });
+      navigate("/", { replace: true });
+    } catch (checkoutError) {
+      setError(checkoutError instanceof Error ? checkoutError.message : "Payment checkout could not be completed.");
       setStarting(false);
     }
   }
@@ -85,7 +119,17 @@ export default function SubscriptionPage() {
         ) : (
           <div className="mx-auto max-w-xl rounded-2xl border border-gray-200 bg-white p-7 text-center shadow-sm">
             <h2 className="text-xl font-semibold text-gray-900">Your free trial has already been used</h2>
-            <p className="mt-2 text-sm text-gray-600">Choose a paid plan to resume outbound messaging. Payment checkout will be enabled after the payment provider is configured.</p>
+            <p className="mt-2 text-sm text-gray-600">Choose a monthly paid plan to resume outbound messaging.</p>
+            <div className="mt-5 flex flex-wrap justify-center gap-2">
+              {overview.plans.map((plan) => (
+                <button key={plan.id} type="button" onClick={() => setSelected(plan.id)} className={`rounded-lg border px-3 py-2 text-sm ${selected === plan.id ? "border-[#075e54] bg-[#edf7f5] text-[#075e54]" : "border-gray-300 text-gray-700"}`}>
+                  {plan.name} · ₹{plan.monthlyPriceInr}/month
+                </button>
+              ))}
+            </div>
+            <button type="button" onClick={handlePaidCheckout} disabled={starting} className="mt-5 rounded-xl bg-[#075e54] px-7 py-3 font-semibold text-white disabled:opacity-60">
+              {starting ? "Opening checkout..." : "Continue with Razorpay"}
+            </button>
             <p className="mt-4 text-sm font-medium text-gray-700">Your incoming WhatsApp messages can continue to be received.</p>
           </div>
         )}

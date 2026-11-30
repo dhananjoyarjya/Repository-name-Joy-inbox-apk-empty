@@ -53,3 +53,6 @@ The DynamoDB partition convention is `OWNER#<tenant>` for tenant/workspace recor
 - Added phone-number-ID-to-tenant webhook resolution and preserved legacy owner fallback.
 - Added AWS Secrets Manager tenant credential helpers and named-record support.
 - Added Razorpay HMAC helpers and subscription creation scaffolding.
+- Removed legacy generic S3 upload/download helpers; customer media now uses only tenant-scoped S3 message keys.
+- Added bounded Razorpay subscription mapping and owner-only customer entitlement APIs.
+- Upgraded backend Firebase Admin to 14.5.1; frontend no longer includes Firestore packages and uses only modular App/Messaging packages.

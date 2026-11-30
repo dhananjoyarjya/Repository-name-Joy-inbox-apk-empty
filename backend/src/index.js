@@ -34,7 +34,7 @@ const { getTenantWhatsAppCredentials, getTenantWhatsAppConnection } = require(".
 const { exchangeEmbeddedSignup } = require("./metaEmbeddedSignup");
 const { verifyRazorpaySignature, grantFreeAccess, revokeFreeAccess, listCustomers } = require("./billing");
 const { getRawBody } = require("./security");
-const { createSubscription, processVerifiedWebhook } = require("./razorpay");
+const { createSubscription, cancelSubscription, processVerifiedWebhook, verifySubscriptionCheckout, verifyCheckoutWithRazorpay } = require("./razorpay");
 const { listChats, listMessages, getChat, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById, getSetting, saveSetting, listNamedRecords, getNamedRecord, saveNamedRecord, deleteNamedRecord } = require("./awsRepository");
 const {
   getDeviceId,
@@ -930,6 +930,37 @@ async function createRazorpaySubscriptionApi(event) {
     error.statusCode = 409;
     throw error;
   }
+
+  async function verifyRazorpayCheckoutApi(event) {
+    const owner = await authenticateOwner(event);
+    const body = parseBody(event);
+    const verified = verifySubscriptionCheckout({
+      subscriptionId: String(body.subscriptionId || ""),
+      paymentId: String(body.paymentId || ""),
+      signature: String(body.signature || "")
+    });
+    if (!verified) throw Object.assign(new Error("Razorpay payment signature could not be verified."), { statusCode: 401 });
+    const subscription = await getNamedRecord(owner.uid || owner.sub, "SUBSCRIPTION", "current");
+    if (!subscription || subscription.razorpaySubscriptionId !== String(body.subscriptionId || "")) {
+      throw Object.assign(new Error("This payment does not belong to your workspace."), { statusCode: 403 });
+    }
+
+    async function cancelRazorpaySubscriptionApi(event) {
+      const owner = await authenticateOwner(event);
+      if (!owner.subscriptionEnforced) throw Object.assign(new Error("The legacy owner workspace has no paid subscription."), { statusCode: 409 });
+      const body = parseBody(event);
+      const result = await cancelSubscription(owner.uid || owner.sub, body.cancelAtCycleEnd !== false);
+      return jsonResponse(event, 200, { cancelled: true, result });
+    }
+    await verifyCheckoutWithRazorpay(String(body.subscriptionId || ""), String(body.paymentId || ""));
+    await saveNamedRecord(owner.uid || owner.sub, "PAYMENT", String(body.paymentId || ""), {
+      paymentId: String(body.paymentId || ""),
+      subscriptionId: String(body.subscriptionId || ""),
+      status: "verified_checkout",
+      verifiedAt: new Date().toISOString()
+    });
+    return jsonResponse(event, 200, { verified: true });
+  }
   const body = parseBody(event);
   const result = await createSubscription(owner.uid || owner.sub, String(body.planId || "").toLowerCase(), String(body.interval || "monthly"));
   return jsonResponse(event, 200, result);
@@ -960,6 +991,23 @@ async function revokeFreeAccessApi(event) {
   const body = parseBody(event);
   await revokeFreeAccess(owner, String(body.tenantId || ""), String(body.reason || ""));
   return jsonResponse(event, 200, { success: true });
+}
+
+async function listAdminCustomersApi(event) {
+  const owner = await authenticateOwner(event);
+  if (!owner.isPlatformOwner) throw Object.assign(new Error("Only the platform owner can list customers."), { statusCode: 403 });
+  const customers = await listCustomers(owner);
+  const enriched = [];
+  for (const customer of customers) {
+    const tenantId = customer.tenantId;
+    if (!tenantId) continue;
+    const [subscription, entitlement] = await Promise.all([
+      getNamedRecord(tenantId, "SUBSCRIPTION", "current"),
+      getNamedRecord(tenantId, "ENTITLEMENT", "current")
+    ]);
+    enriched.push({ customer, subscription, entitlement });
+  }
+  return jsonResponse(event, 200, { customers: enriched });
 }
 
 async function getConnectionStatus(event) {
@@ -1266,6 +1314,14 @@ exports.handler = async (event) => {
     try { return await createRazorpaySubscriptionApi(event); }
     catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Razorpay subscription could not be created.", code: error.code || "RAZORPAY_ERROR" }); }
   }
+  if (method === "POST" && path.endsWith("/subscription/razorpay/verify")) {
+    try { return await verifyRazorpayCheckoutApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Razorpay checkout could not be verified." }); }
+  }
+  if (method === "POST" && path.endsWith("/subscription/razorpay/cancel")) {
+    try { return await cancelRazorpaySubscriptionApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Razorpay subscription could not be cancelled." }); }
+  }
   if (method === "POST" && path.endsWith("/razorpay/webhook")) {
     try { return await razorpayWebhookApi(event); }
     catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Razorpay webhook could not be processed." }); }
@@ -1277,6 +1333,10 @@ exports.handler = async (event) => {
   if (method === "POST" && path.endsWith("/admin/free-access/revoke")) {
     try { return await revokeFreeAccessApi(event); }
     catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Free access could not be revoked." }); }
+  }
+  if (method === "GET" && path.endsWith("/admin/customers")) {
+    try { return await listAdminCustomersApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customers could not be loaded." }); }
   }
 
   if (method === "GET" && path.endsWith("/status")) {

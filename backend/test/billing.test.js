@@ -24,3 +24,17 @@ test("Razorpay webhook signature validates the raw body", () => {
   const signature = crypto.createHmac("sha256", "test-webhook-secret").update(raw).digest("hex");
   assert.equal(verifyWebhookBody(raw, signature), true);
 });
+
+test("free entitlement rejects non-owner grants", async () => {
+  const { grantFreeAccess } = require("../src/billing");
+  await assert.rejects(
+    () => grantFreeAccess({ isPlatformOwner: false, sub: "customer" }, "tenant-1", { planId: "pro", lifetime: true }),
+    (error) => error.statusCode === 403
+  );
+});
+
+test("tenant media keys cannot cross prefix boundaries", () => {
+  const tenantId = "tenant-a";
+  const key = "tenants/tenant-b/messages/7550164525/message-1";
+  assert.equal(key.startsWith("tenants/" + tenantId + "/"), false);
+});

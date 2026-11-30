@@ -64,3 +64,15 @@ export function startFreeTrial(planId: string) {
     { planId }
   );
 }
+
+export function createRazorpaySubscription(planId: string, interval = "monthly") {
+  return request<{ keyId: string; subscriptionId: string }>("/subscription/razorpay", "POST", { planId, interval });
+}
+
+export function verifyRazorpayCheckout(subscriptionId: string, paymentId: string, signature: string) {
+  return request<{ verified: boolean }>("/subscription/razorpay/verify", "POST", { subscriptionId, paymentId, signature });
+}
+
+export function cancelRazorpaySubscription(cancelAtCycleEnd = true) {
+  return request<{ cancelled: boolean }>("/subscription/razorpay/cancel", "POST", { cancelAtCycleEnd });
+}

@@ -13,6 +13,7 @@
 - [ ] Razorpay signed checkout and webhook end-to-end tests
 - [ ] Meta Embedded Signup live validation
 - [ ] Production webhook idempotency replay test
-- [ ] Dependency high-severity frontend Firebase advisories assessed and remediated without breaking migration
+- [x] Backend dependencies audit clean
+- [x] Frontend dependency audit clean
 
 Never log access tokens, webhook secrets, Razorpay secrets, Cognito refresh tokens, or private media payloads.

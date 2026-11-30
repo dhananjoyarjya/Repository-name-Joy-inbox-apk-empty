@@ -1,4 +1,4 @@
-import { getMessaging, getToken, isSupported } from "firebase/messaging";
+import { getMessaging, getToken, isSupported } from "@firebase/messaging";
 import { auth, firebaseApp } from "../firebase/config";
 
 const API_URL = import.meta.env.VITE_API_BASE_URL;
