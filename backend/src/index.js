@@ -988,7 +988,7 @@ async function sendCustomerMediaMessage(event) {
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).some(key => !["phoneNumberId", "to", "chatId", "fileBase64", "mimeType", "filename", "type", "caption", "clientMessageId"].includes(key)) ||
       typeof body.phoneNumberId !== "string" || !/^[0-9]{5,32}$/.test(body.phoneNumberId) ||
-      typeof body.to !== "string" || !/^\\+?[0-9]{6,20}$/.test(body.to) ||
+      typeof body.to !== "string" || !/^\+?[0-9]{6,20}$/.test(body.to) ||
       (body.chatId !== undefined && body.chatId !== body.to) ||
       typeof body.fileBase64 !== "string" ||
       typeof body.mimeType !== "string" ||
