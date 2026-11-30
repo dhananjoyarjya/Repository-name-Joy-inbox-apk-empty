@@ -6,8 +6,8 @@ function ownerPartition(ownerId) {
 }
 
 function normalizeChatId(chatId) {
-  if (typeof chatId !== "string" || !/^\\+?\\d{6,20}$/.test(chatId)) throw new TypeError("A valid chat ID is required.");
-  return chatId.replace(/^\\+/, "");
+  if (typeof chatId !== "string" || !/^\+?\d{6,20}$/.test(chatId)) throw new TypeError("A valid chat ID is required.");
+  return chatId.replace(/^\+/, "");
 }
 
 function chatSortKey(chatId) { return "CHAT#" + normalizeChatId(chatId); }
