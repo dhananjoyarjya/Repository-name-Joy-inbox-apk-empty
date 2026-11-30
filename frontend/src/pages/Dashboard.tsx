@@ -69,7 +69,8 @@ import {
   updateWhatsAppMessageState,
   validateWhatsAppAttachment,
   getWhatsAppConnectionStatus,
-  getCustomerSubscription,\n  type CustomerSubscription,
+  getCustomerSubscription,
+  type CustomerSubscription,
   getGreetingSettings,
   saveGreetingSettings,
 } from "../services/whatsapp";
