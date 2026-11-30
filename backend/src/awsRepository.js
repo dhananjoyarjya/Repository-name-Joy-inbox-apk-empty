@@ -144,7 +144,7 @@ function namedRecordSortKey(kind, id) {
 }
 
 async function listNamedRecords(ownerId, kind, options = {}) {
-  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG"].includes(kind)) throw new TypeError("Unsupported record type.");
+  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG", "WORKFLOW", "TEAM_MEMBER"].includes(kind)) throw new TypeError("Unsupported record type.");
   return queryPartition(ownerPartition(ownerId), { sortKeyPrefix: kind + "#", limit: options.limit || 100, ascending: options.ascending === true, exclusiveStartKey: options.exclusiveStartKey });
 }
 
