@@ -1,5 +1,5 @@
 const {
-  GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand
+  GetCommand, PutCommand, QueryCommand, UpdateCommand, TransactWriteCommand, DeleteCommand
 } = require("@aws-sdk/lib-dynamodb");
 const {
   workspaceChatKey, workspaceMessageKey, workspaceOwnerIndexKey
@@ -16,6 +16,38 @@ function createWorkspaceChatStore({ client, tableName }) {
   if (!client || typeof client.send !== "function") throw new Error("A DynamoDB document client is required.");
   const table = validateTableName(tableName);
   return {
+    async listContacts(workspaceId, { limit = 100, nextKey } = {}) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Contact page limit must be between 1 and 100.");
+      const pk = `WORKSPACE#${workspaceId}#CONTACTS`;
+      const result = await client.send(new QueryCommand({
+        TableName: table,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":pk": pk, ":prefix": "CONTACT#" },
+        ScanIndexForward: true, Limit: limit,
+        ...(nextKey ? { ExclusiveStartKey: nextKey } : {})
+      }));
+      return { items: result.Items || [], nextKey: result.LastEvaluatedKey || null };
+    },
+    async upsertContact(workspaceId, phone, contactName, details = {}) {
+      if (typeof phone !== "string" || !/^\\+?[1-9]\\d{6,14}$/.test(phone)) throw new Error("A valid international phone number is required.");
+      const normalized = phone.replace(/^\\+/, "");
+      const pk = `WORKSPACE#${workspaceId}#CONTACTS`;
+      const key = { PK: pk, SK: `CONTACT#${normalized}` };
+      const now = new Date().toISOString();
+      const item = {
+        ...key, entityType: "WORKSPACE_CONTACT", workspaceId,
+        id: normalized, phone: `+${normalized}`, phoneId: normalized,
+        name: String(contactName || `+${normalized}`),
+        email: String(details.email || ""), notes: String(details.notes || ""),
+        source: details.source || "local", updatedAt: now, createdAt: now
+      };
+      await client.send(new PutCommand({ TableName: table, Item: item }));
+      return { id: item.id, phone: item.phone, name: item.name, email: item.email, notes: item.notes, source: item.source, updatedAt: now };
+    },
+    async deleteContact(workspaceId, contactId) {
+      if (typeof contactId !== "string" || !/^[1-9]\\d{6,14}$/.test(contactId)) throw new Error("A valid contact ID is required.");
+      await client.send(new DeleteCommand({ TableName: table, Key: { PK: `WORKSPACE#${workspaceId}#CONTACTS`, SK: `CONTACT#${contactId}` } }));
+    },
     async getChat(workspaceId, chatId) {
       const result = await client.send(new GetCommand({
         TableName: table, Key: workspaceChatKey(workspaceId, chatId), ConsistentRead: true
