@@ -68,7 +68,8 @@ import {
   deleteWhatsAppMessages,
   updateWhatsAppMessageState,
   validateWhatsAppAttachment,
-  getWhatsAppConnectionStatus,\n  getCustomerSubscription,\n  type CustomerSubscription,
+  getWhatsAppConnectionStatus,
+  getCustomerSubscription,\n  type CustomerSubscription,
   getGreetingSettings,
   saveGreetingSettings,
 } from "../services/whatsapp";
@@ -231,7 +232,8 @@ export default function Dashboard() {
   );
   const [notificationsBusy, setNotificationsBusy] = useState(false);
   const [notificationError, setNotificationError] = useState("");
-  const [subscription, setSubscription] = useState<CustomerSubscription | null>(null);\n  const [connectionStatus, setConnectionStatus] = useState<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>> | null>(null);
+  const [subscription, setSubscription] = useState<CustomerSubscription | null>(null);
+  const [connectionStatus, setConnectionStatus] = useState<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>> | null>(null);
   const [checkingConnection, setCheckingConnection] = useState(false);
   const [connectionError, setConnectionError] = useState("");
   const [greetingEnabled, setGreetingEnabled] = useState(false);
