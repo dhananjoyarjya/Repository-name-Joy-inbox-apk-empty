@@ -112,6 +112,18 @@ async function updateSendRequest(ownerId, chatId, clientMessageId, fields) {
   await updateRecord(ownerPartition(ownerId), sendRequestSortKey(chatId, clientMessageId), fields);
 }
 
+async function getSetting(ownerId, settingName) {
+  if (typeof settingName !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(settingName)) throw new TypeError("A valid setting name is required.");
+  return getRecord(ownerPartition(ownerId), "SETTING#" + settingName);
+}
+
+async function saveSetting(ownerId, settingName, fields) {
+  if (typeof settingName !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(settingName) || !fields || typeof fields !== "object" || Array.isArray(fields)) throw new TypeError("A valid setting is required.");
+  const item = { ...(await getSetting(ownerId, settingName) || {}), ...fields, PK: ownerPartition(ownerId), SK: "SETTING#" + settingName, entityType: "SETTING" };
+  await putRecord(item);
+  return item;
+}
+
 async function updateChatFields(ownerId, chatId, fields) {
   const current = await getChat(ownerId, chatId);
   if (!current) return false;
@@ -138,4 +150,4 @@ async function removeChat(ownerId, chatId) {
   } while (cursor);
 }
 
-module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, updateChatFields, deleteMessageById, removeChat };
+module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, getSetting, saveSetting, updateChatFields, deleteMessageById, removeChat };
