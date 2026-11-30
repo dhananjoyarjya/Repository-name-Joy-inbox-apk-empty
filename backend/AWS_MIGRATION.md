@@ -77,3 +77,22 @@ This is dry-run only. Review the reported table, region, scanned count, and elig
 node scripts/backfill-whatsapp-number-index.js --apply
 ```
 The apply run requires least-privilege DynamoDB `Scan`, `PutItem`, and `GetItem` permissions on the configured table. Do not run it against production until the dry-run output is reviewed and the table/account/region are confirmed. The script has not been run against AWS by this repository change; no live records have been modified.
+
+
+## Meta WhatsApp Embedded Signup backend (development branch)
+
+The customer endpoint `POST /customer/whatsapp/connect` requires a Cognito-authenticated `JoyInboxCustomers` user with an active workspace. The frontend must complete the Meta Facebook Login for Business / WhatsApp Embedded Signup v4 flow and immediately POST the one-time authorization `code`, `wabaId`, and `phoneNumberId` to this endpoint. The backend exchanges the code server-to-server, verifies that the selected phone number belongs to the returned WABA, stores the customer access token in AWS Secrets Manager, and transactionally registers the number and workspace index. The API response contains IDs and display metadata only; it never returns the token.
+
+Required Lambda configuration:
+- `META_APP_ID`: numeric Meta app ID (not secret).
+- `META_APP_SECRET_ARN`: full ARN of a Secrets Manager secret whose SecretString is either the raw Meta app secret or JSON `{"appSecret":"..."}`.
+- `GRAPH_API_VERSION`: currently set to `v26.0` in the example environment; confirm supported version before release.
+- `DYNAMODB_TABLE`: existing workspace/number registry table.
+
+Required execution-role permissions:
+- `secretsmanager:GetSecretValue` for the single Meta app-secret ARN and the Joy Inbox customer WhatsApp secret name pattern.
+- `secretsmanager:CreateSecret` for `joy-inbox/customers/*/whatsapp/*`.
+- `dynamodb:TransactWriteItems` for the configured JoyInboxMessages table.
+Do not grant broad Secrets Manager access. Add resource-level restrictions for the exact app-secret ARN and customer secret name pattern. The backend code does not create or change IAM policies or AWS resources.
+
+Important: Meta Embedded Signup v2/v3 retirement was announced for October 15, 2026. Use a v4 Facebook Login for Business configuration in Meta App Dashboard. Before production, complete Meta business verification, App Review/Advanced Access for required permissions, HTTPS domain allowlisting, WABA webhook subscription, and a real test onboarding. The current code verifies the WABA/phone relationship and saves the token; webhook subscription and customer-facing v4 launch UI are still pending. Do not treat this backend endpoint alone as a live WhatsApp connection.
