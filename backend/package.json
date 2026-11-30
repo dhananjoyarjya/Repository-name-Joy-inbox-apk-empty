@@ -7,7 +7,8 @@
   "type": "commonjs",
   "scripts": {
     "test": "node --test",
-    "migrate-owner-data": "node scripts/migrate-owner-partition.js"
+    "migrate-owner-data": "node scripts/migrate-owner-partition.js",
+    "migrate-firestore-data": "node scripts/migrate-firestore-to-dynamodb.js"
   },
   "engines": {
     "node": "22.x"
