@@ -1049,6 +1049,27 @@ async function sendCustomerMediaMessage(event) {
   }
 }
 
+
+async function retrieveCustomerMessageMedia(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const params = event.queryStringParameters || {};
+  const chatId = normalizePhoneNumber(params.chatId);
+  const messageId = String(params.messageId || "");
+  if (!/^\\d{6,20}$/.test(chatId) || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) {
+    return jsonResponse(event, 400, { error: "Valid chatId and messageId are required." });
+  }
+  const message = await workspaceChatStore.getMessage(workspace.workspaceId, chatId, messageId);
+  const expectedPrefix = `workspaces/${workspace.workspaceId}/messages/${chatId}/`;
+  if (!message || typeof message.mediaStoragePath !== "string" || !message.mediaStoragePath.startsWith(expectedPrefix)) {
+    return jsonResponse(event, 404, { error: "Media is not available for this workspace message." });
+  }
+  const media = await getSignedMediaUrl(message.mediaStoragePath);
+  if (!media) return jsonResponse(event, 404, { error: "Stored media could not be found." });
+  return jsonResponse(event, 200, media);
+}
+
 async function getCustomerSubscription(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -1385,7 +1406,7 @@ exports.handler = async (event) => {
     }
   }
 
-  if (method === "POST" && path.endsWith("/customer/send-media")) {\n    try { return await sendCustomerMediaMessage(event); }\n    catch (error) { console.error("Send customer media failed:", { message: error.message, statusCode: error.statusCode }); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer media could not be sent.", retryable: error.retryable ?? !error.definitive }); }\n  }\n\n  if (method === "POST" && path.endsWith("/customer/send")) {
+  if (method === "GET" && path.endsWith("/customer/media")) {\n    try { return await retrieveCustomerMessageMedia(event); }\n    catch (error) { console.error("Retrieve customer media failed:", { message: error.message }); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer media could not be retrieved." }); }\n  }\n\n  if (method === "POST" && path.endsWith("/customer/send-media")) {\n    try { return await sendCustomerMediaMessage(event); }\n    catch (error) { console.error("Send customer media failed:", { message: error.message, statusCode: error.statusCode }); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer media could not be sent.", retryable: error.retryable ?? !error.definitive }); }\n  }\n\n  if (method === "POST" && path.endsWith("/customer/send")) {
     try { return await sendCustomerMessage(event); }
     catch (error) {
       console.error("Send customer message failed:", error);
