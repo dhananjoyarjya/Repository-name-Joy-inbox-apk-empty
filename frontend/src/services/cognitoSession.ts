@@ -58,7 +58,8 @@ function readSession(): CognitoSession | null {
   try {
     const session = JSON.parse(raw) as CognitoSession;
     if (!session.idToken || !session.accessToken || !session.expiresAt) return null;
-    validateIdToken(session.idToken);
+    const claims = decodeClaims(session.idToken);
+    if (claims.aud !== COGNITO_CLIENT_ID || claims.sub !== OWNER_SUB) throw new Error("Unexpected Cognito account.");
     return session;
   } catch {
     sessionStorage.removeItem(SESSION_KEY);
@@ -185,7 +186,8 @@ export async function getCognitoIdToken(): Promise<string> {
 export function getCurrentCognitoUser(): CognitoUser | null {
   const session = readSession();
   if (!session) return null;
-  const claims = validateIdToken(session.idToken);
+  let claims: TokenClaims;
+  try { claims = validateIdToken(session.idToken); } catch { return null; }
   return {
     uid: claims.sub,
     email: claims.email || null,
