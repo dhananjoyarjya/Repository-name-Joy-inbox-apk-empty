@@ -16,6 +16,7 @@ const {
   normalizePhoneNumber,
   sendWhatsAppText,
   sendWhatsAppMedia,
+  sendWhatsAppTemplate,
   checkWhatsAppConnection
 } = require("./whatsapp");
 const {
@@ -1117,6 +1118,74 @@ async function sendCustomerMessage(event) {
 }
 
 
+
+async function sendCustomerTemplateMessage(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  const allowed = ["phoneNumberId", "to", "chatId", "templateName", "language", "components", "clientMessageId"];
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(key => !allowed.includes(key)) ||
+      typeof body.phoneNumberId !== "string" || !/^\d{5,32}$/.test(body.phoneNumberId) ||
+      typeof body.to !== "string" || !/^\+?\d{6,20}$/.test(body.to) ||
+      (body.chatId !== undefined && body.chatId !== body.to) ||
+      typeof body.templateName !== "string" || !/^[a-z0-9_]{1,512}$/.test(body.templateName) ||
+      typeof body.language !== "string" || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(body.language) ||
+      (body.components !== undefined && (!Array.isArray(body.components) || body.components.length > 10)) ||
+      typeof body.clientMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.clientMessageId)) {
+    return jsonResponse(event, 400, { error: "Valid WhatsApp number, recipient, approved template, language and clientMessageId are required." });
+  }
+  if (!isSubscriptionEntitled(workspace.subscription)) {
+    return jsonResponse(event, 402, {
+      error: "Your free trial has ended. Choose a plan to continue sending WhatsApp messages.",
+      code: "SUBSCRIPTION_REQUIRED",
+      subscriptionStatus: getSubscriptionStatus(workspace.subscription)
+    });
+  }
+  const number = await getWhatsAppNumber(body.phoneNumberId);
+  if (!number || number.workspaceId !== workspace.workspaceId || number.status !== "active") {
+    return jsonResponse(event, 404, { error: "WhatsApp number is not connected and active in this workspace." });
+  }
+  const to = normalizePhoneNumber(body.to);
+  const credentials = await getWhatsAppCredentials(number);
+  const templates = await listWhatsAppTemplates({ businessAccountId: number.businessAccountId, accessToken: credentials.accessToken });
+  const approved = templates.find(item => item.name === body.templateName && item.language === body.language && item.status === "APPROVED");
+  if (!approved) return jsonResponse(event, 409, { error: "This template is not approved for the selected language." });
+  const components = body.components || [];
+  if (components.some(component => !component || typeof component !== "object" || Array.isArray(component) ||
+      !["header", "body", "button"].includes(component.type) ||
+      !Array.isArray(component.parameters) || component.parameters.length > 20 ||
+      component.parameters.some(parameter => !parameter || typeof parameter !== "object" || Array.isArray(parameter) ||
+        !["text", "currency", "date_time", "image", "video", "document"].includes(parameter.type)))) {
+    return jsonResponse(event, 400, { error: "Template components contain unsupported parameter data." });
+  }
+  const payloadHash = hashSendPayload({ workspaceId: workspace.workspaceId, phoneNumberId: body.phoneNumberId, to, templateName: body.templateName, language: body.language, components });
+  const claim = await workspaceChatStore.claimSendRequest(workspace.workspaceId, to, body.clientMessageId, payloadHash);
+  if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId: body.clientMessageId });
+  if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId: body.clientMessageId });
+  let result;
+  try {
+    result = await sendWhatsAppTemplate(to, { name: body.templateName, language: body.language, components }, credentials);
+  } catch (error) {
+    if (error.definitive) await workspaceChatStore.markSendRequestFailed(claim.ref, error);
+    throw error;
+  }
+  const timestamp = new Date();
+  const summary = "Template: " + body.templateName;
+  await workspaceChatStore.putMessage(workspace.workspaceId, to, {
+    messageId: result.messageId, clientMessageId: body.clientMessageId, direction: "outgoing",
+    type: "template", text: summary, templateName: body.templateName, templateLanguage: body.language,
+    templateComponents: components, timestamp, status: "sent", sender: "business", source: "customer_dashboard"
+  }, { createOnly: true });
+  const chat = { customerPhone: to, lastMessage: summary, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" };
+  await workspaceChatStore.putChat(workspace.workspaceId, to, chat);
+  await workspaceChatStore.upsertChatIndex(workspace.workspaceId, to, chat);
+  await workspaceChatStore.completeSendRequest(claim.ref, result.messageId);
+  return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId: body.clientMessageId });
+}
+
 async function sendCustomerMediaMessage(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -1577,6 +1646,17 @@ exports.handler = async (event) => {
       console.error("Retrieve customer media failed:", { message: error.message });
       return jsonResponse(event, error.statusCode || 500, {
         error: error.statusCode ? error.message : "Customer media could not be retrieved."
+      });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/send-template")) {
+    try { return await sendCustomerTemplateMessage(event); }
+    catch (error) {
+      console.error("Send customer template failed:", { message: error.message, statusCode: error.statusCode });
+      return jsonResponse(event, error.statusCode || 502, {
+        error: error.statusCode ? error.message : "WhatsApp template could not be sent.",
+        retryable: error.retryable ?? !error.definitive
       });
     }
   }
