@@ -572,6 +572,49 @@ async function retrieveMessageMedia(event) {
 
 
 
+
+async function getWorkflows(event) {
+  const owner = await authenticateOwner(event);
+  const page = await listNamedRecords(owner.uid || owner.sub, "WORKFLOW", { limit: 100, ascending: false });
+  const workflows = page.items
+    .map(({ PK, SK, entityType, ...item }) => item)
+    .sort((a, b) => String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
+  return jsonResponse(event, 200, { workflows });
+}
+
+async function saveWorkflow(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "An automation workflow is required." });
+  const id = body.workflowId ? String(body.workflowId) : crypto.randomUUID();
+  const name = String(body.name || "").trim();
+  const keyword = String(body.keyword || "").trim().toLowerCase();
+  const action = body.action;
+  if (!/^[0-9a-f-]{36}$/i.test(id) || !name || name.length > 60 || keyword.length > 100 || typeof body.enabled !== "boolean" || body.trigger !== "incoming_message" || !action || typeof action !== "object" || Array.isArray(action)) {
+    return jsonResponse(event, 400, { error: "Provide a valid workflow name, enabled state, incoming-message trigger, and action." });
+  }
+  let normalizedAction;
+  if (action.type === "set_status" && ["open", "pending", "resolved"].includes(action.status)) normalizedAction = { type: "set_status", status: action.status };
+  else if (action.type === "add_tag" && typeof action.tag === "string" && /^[\p{L}\p{N} _-]{1,24}$/u.test(action.tag.trim())) normalizedAction = { type: "add_tag", tag: action.tag.trim().toLowerCase() };
+  else if (action.type === "send_text" && typeof action.text === "string" && action.text.trim() && action.text.trim().length <= 1024) normalizedAction = { type: "send_text", text: action.text.trim() };
+  else return jsonResponse(event, 400, { error: "Workflow action must set a valid status, add a tag, or send text up to 1,024 characters." });
+  const current = await getNamedRecord(owner.uid || owner.sub, "WORKFLOW", id);
+  const now = new Date().toISOString();
+  const workflow = { name, enabled: body.enabled, trigger: "incoming_message", keyword, action: normalizedAction, createdAt: current?.createdAt || now, updatedAt: now };
+  await saveNamedRecord(owner.uid || owner.sub, "WORKFLOW", id, workflow, { createOnly: !current });
+  return jsonResponse(event, 200, { success: true, workflow: { id, ...workflow } });
+}
+
+async function deleteWorkflow(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "A workflow deletion request is required." });
+  const id = String(body.workflowId || "");
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return jsonResponse(event, 400, { error: "A valid workflow ID is required." });
+  const deleted = await deleteNamedRecord(owner.uid || owner.sub, "WORKFLOW", id);
+  return jsonResponse(event, deleted ? 200 : 404, { success: deleted });
+}
+
 async function getWorkspaceAnalytics(event) {
   const owner = await authenticateOwner(event);
   const ownerId = owner.uid || owner.sub;
@@ -942,6 +985,24 @@ exports.handler = async (event) => {
   }
 
 
+
+
+  if (method === "GET" && path.endsWith("/analytics")) {
+    try { return await getWorkspaceAnalytics(event); }
+    catch (error) { console.error("Load analytics failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Analytics could not be loaded." }); }
+  }
+  if (method === "GET" && path.endsWith("/workflows")) {
+    try { return await getWorkflows(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Automation workflows could not be loaded." }); }
+  }
+  if (method === "POST" && path.endsWith("/workflows")) {
+    try { return await saveWorkflow(event); }
+    catch (error) { console.error("Save automation workflow failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Automation workflow could not be saved." }); }
+  }
+  if (method === "DELETE" && path.endsWith("/workflows")) {
+    try { return await deleteWorkflow(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Automation workflow could not be deleted." }); }
+  }
 
   if (method === "GET" && path.endsWith("/templates")) {
     try { return await getWhatsAppTemplates(event); }
