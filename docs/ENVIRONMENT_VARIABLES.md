@@ -30,14 +30,14 @@ Repository candidates below are not evidence that the live Lambda or Cloudflare 
 | `RAZORPAY_PLAN_ID_GROWTH_MONTHLY` | Growth subscription creation | Merchant-created ID; owner supplies |
 | `RAZORPAY_PLAN_ID_BUSINESS_MONTHLY` | Business subscription creation | Merchant-created ID; owner supplies |
 | `RAZORPAY_PLAN_ID_PRO_MONTHLY` | Pro subscription creation | Merchant-created ID; owner supplies |
-| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Optional Firebase Admin FCM/migration | Existing service-account values; never commit secrets |
+| `FIREBASE_PROJECT_ID`, `FIREBASE_CLIENT_EMAIL`, `FIREBASE_PRIVATE_KEY` | Firebase Admin FCM/migration | Project ID `project-5855e90b-5388-411f-a7c`; get email/private key from a service account in that Firebase project; never commit credentials |
 | `FIREBASE_SERVICE_ACCOUNT` | Alternative to the three Firebase fields | Optional complete JSON, secret |
 
 `VERIFY_TOKEN` and `WHATSAPP_APP_SECRET` are code-level legacy aliases for `WHATSAPP_VERIFY_TOKEN` and `META_APP_SECRET`; prefer the named variables above. `META_EMBEDDED_SIGNUP_CONFIG_ID`, `META_WEBHOOK_VERIFY_TOKEN`, and `META_WEBHOOK_APP_SECRET` are not read by the backend.
 
 Customer Meta tokens are created by the application in Secrets Manager at `joy-inbox/whatsapp/<tenant-sub>`. Lambda's platform-level integration secrets above are currently read from environment variables, not resolved from secret ARNs. If the owner stores them in Secrets Manager, their deployment process must securely inject the values into Lambda's environment.
 
-## Cloudflare Pages build variables
+## Frontend build variables (GitHub Actions / Cloudflare Pages)
 
 | Variable | Classification | Value/source |
 |---|---|---|
@@ -49,7 +49,12 @@ Customer Meta tokens are created by the application in Secrets Manager at `joy-i
 | `VITE_META_APP_ID` | Public | Owner's Meta App ID |
 | `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID` | Public | Owner-created Embedded Signup configuration ID |
 | `VITE_META_GRAPH_API_VERSION` | Public | Must match a supported owner-approved version |
-| `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID` | Public web configuration | FCM only |
+| `VITE_FIREBASE_API_KEY` | Public web configuration | `AIzaSyDIAdHyStnITIdESAlSM_-tl18GuzpbIf0`; FCM only |
+| `VITE_FIREBASE_PROJECT_ID` | Public web configuration | `project-5855e90b-5388-411f-a7c`; FCM only |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Public web configuration | `62360576370`; FCM only |
+| `VITE_FIREBASE_APP_ID` | Public web configuration | `1:62360576370:web:beaebfe595691e39a27deb`; FCM only |
 | `VITE_FIREBASE_VAPID_KEY` | Public web-push key | FCM only |
 
 The Meta App ID/configuration ID are placeholders in `frontend/.env.example`; Embedded Signup remains unavailable until the owner supplies and verifies both. Never expose Meta App Secret, WhatsApp access tokens, Razorpay secrets, Firebase service-account credentials, or Cognito refresh tokens in frontend variables.
+
+The source reads `AWS_REGION`, `JOY_INBOX_TABLE`, and `JOY_INBOX_MEDIA_BUCKET` in the backend; it does not read `APP_AWS_REGION`, `DYNAMODB_TABLE`, or `S3_MEDIA_BUCKET`. The frontend consumes `VITE_COGNITO_APP_CLIENT_ID` and `VITE_COGNITO_OWNER_SUB`, while the backend consumes `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and `COGNITO_OWNER_SUB`. No code currently reads a `COGNITO_CUSTOMER_GROUP` setting; tenant authorization uses Cognito subjects and workspace records. The GitHub Pages workflows read the public frontend settings above from repository Actions variables (not Firebase Admin credentials).

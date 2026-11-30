@@ -6,6 +6,7 @@
 |---|---|---|
 | Region | `ap-south-1` | Source and examples |
 | Lambda | `joy-inbox-api` | Deployment docs |
+| Cognito trigger Lambda | `joy-inbox-cognito-trigger` | User-provided target; no trigger implementation or deployment workflow is present in this repository |
 | Function URL | `https://g3n655bvujiyduuoufhk53ahpy0mkzll.lambda-url.ap-south-1.on.aws/` | Read-only route probes returned AWS `403 Forbidden`; live auth/resource policy is unverified |
 | DynamoDB | `JoyInboxMessages`, string `PK` and `SK` | Source and migration code |
 | S3 | `joy-inbox-business-media-2026` | Runtime default and docs |
@@ -125,6 +126,8 @@ Replace `<ACCOUNT_ID>` with the live account ID after owner verification. Attach
 ```
 
 `dynamodb:Scan` is required by the platform-owner customer search; do not omit it while that feature is enabled. S3 `GetObject` authorizes both object reads and `HeadObject`; `PutObject` plus `GetObject` also supports same-bucket `CopyObject` during migration. The long-term Lambda role does not need migration-only Firebase access. If the bucket uses a customer-managed KMS key, separately grant only the required key actions on that key after confirming its ARN.
+
+For FCM, the frontend build uses public `VITE_FIREBASE_*` configuration in `frontend/.env.example`. The backend Lambda must separately receive `FIREBASE_PROJECT_ID=project-5855e90b-5388-411f-a7c` and either `FIREBASE_CLIENT_EMAIL` plus `FIREBASE_PRIVATE_KEY`, or `FIREBASE_SERVICE_ACCOUNT`, using credentials from that Firebase project. An AWS operator must configure these backend-only credentials through Lambda environment variables or Secrets Manager; the repository does not contain them or change AWS resources.
 
 ## Separate owner actions
 

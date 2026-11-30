@@ -60,6 +60,7 @@ import {
 import {
   disablePushNotifications,
   enablePushNotifications,
+  listenForForegroundPushNotifications,
   syncPushToken,
 } from "../services/pushNotifications";
 import { listenToContacts } from "../services/contacts";
@@ -420,6 +421,22 @@ export default function Dashboard() {
 
     let active = true;
     let syncing = false;
+    let stopListeningForForegroundPush: (() => void) | undefined;
+    void listenForForegroundPushNotifications()
+      .then((unsubscribe) => {
+        if (active) stopListeningForForegroundPush = unsubscribe;
+        else unsubscribe();
+      })
+      .catch((listenerError: unknown) => {
+        console.error("Foreground push notifications could not be initialized:", listenerError);
+        if (active) {
+          setNotificationError(
+            listenerError instanceof Error
+              ? listenerError.message
+              : "Foreground push notifications could not be initialized."
+          );
+        }
+      });
     const synchronizeToken = () => {
       if (syncing) return;
       syncing = true;
@@ -452,6 +469,7 @@ export default function Dashboard() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       active = false;
+      stopListeningForForegroundPush?.();
       window.clearInterval(refreshTimer);
       window.removeEventListener("focus", synchronizeToken);
       window.removeEventListener("online", synchronizeToken);

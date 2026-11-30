@@ -33,9 +33,9 @@ unzip -l "$OUT"
 
 The repository already contains a separate root-level `joy-inbox-lambda.zip`; do not overwrite or upload it. Keep the newly prepared package separate for owner review. Packaging is not deployment approval.
 
-## Build Cloudflare Pages assets without deploying
+## Build frontend assets without deploying
 
-Run `npm run build --prefix frontend`; Vite writes the static site to `frontend/dist`. Use the owner's confirmed public build variables from `docs/ENVIRONMENT_VARIABLES.md`. This produces build output only and does not publish to Cloudflare. The repository GitHub Pages workflow is separate and does not verify Cloudflare configuration.
+Run `npm run build --prefix frontend`; Vite writes the static site to `frontend/dist`. Use the owner's confirmed public build variables from `docs/ENVIRONMENT_VARIABLES.md`. This produces build output only and does not publish to Cloudflare or GitHub Pages. The repository GitHub Pages workflows do not verify Cloudflare configuration.
 
 ## Existing Function URL read-only checks
 

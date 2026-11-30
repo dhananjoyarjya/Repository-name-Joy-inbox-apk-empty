@@ -2,8 +2,10 @@ import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
-export default defineConfig(({ command }) => ({
-  base: process.env.GITHUB_PAGES === "true" ? "/Final-joy-inbox/" : "/",
+export default defineConfig(() => ({
+  base: process.env.GITHUB_PAGES === "true" && process.env.GITHUB_REPOSITORY
+    ? `/${process.env.GITHUB_REPOSITORY.split("/").at(-1)}/`
+    : "/",
   plugins: [react(), tailwindcss()],
   server: {
     host: "0.0.0.0",

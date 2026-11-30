@@ -1,4 +1,4 @@
-import { getMessaging, getToken, isSupported } from "@firebase/messaging";
+import { getMessaging, getToken, isSupported, onMessage } from "@firebase/messaging";
 import { auth, firebaseApp } from "../firebase/config";
 
 const API_URL = import.meta.env.VITE_API_BASE_URL;
@@ -6,9 +6,7 @@ const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY;
 const INSTALLATION_ID_KEY = "joy-inbox-push-installation-id";
 type FirebaseWebConfig = {
   apiKey: string;
-  authDomain: string;
   projectId: string;
-  storageBucket: string;
   messagingSenderId: string;
   appId: string;
 };
@@ -17,9 +15,7 @@ function firebaseWebConfig(): FirebaseWebConfig {
   const options = firebaseApp.options;
   if (
     !options.apiKey ||
-    !options.authDomain ||
     !options.projectId ||
-    !options.storageBucket ||
     !options.messagingSenderId ||
     !options.appId
   ) {
@@ -27,9 +23,7 @@ function firebaseWebConfig(): FirebaseWebConfig {
   }
   return {
     apiKey: options.apiKey,
-    authDomain: options.authDomain,
     projectId: options.projectId,
-    storageBucket: options.storageBucket,
     messagingSenderId: options.messagingSenderId,
     appId: options.appId,
   };
@@ -104,6 +98,42 @@ async function requestFcmToken(): Promise<string> {
     throw new Error("Firebase did not return a device token.");
   }
   return token;
+}
+
+export async function listenForForegroundPushNotifications(): Promise<() => void> {
+  if (
+    !("Notification" in window) ||
+    Notification.permission !== "granted" ||
+    !(await isSupported())
+  ) {
+    return () => undefined;
+  }
+
+  const serviceWorkerRegistration = await getMessagingServiceWorker();
+  return onMessage(getMessaging(firebaseApp), (payload) => {
+    const data = payload.data;
+    if (
+      data?.type !== "incoming_whatsapp_text" ||
+      !data.chatId ||
+      !data.messageId
+    ) {
+      return;
+    }
+
+    const target = new URL(import.meta.env.BASE_URL, window.location.origin);
+    target.searchParams.set("chatId", data.chatId);
+    target.searchParams.set("messageId", data.messageId);
+    void serviceWorkerRegistration.showNotification(
+      data.title || "New WhatsApp message",
+      {
+        body: data.body || "You have a new message.",
+        tag: `whatsapp-${data.messageId}`,
+        data: { url: target.href },
+      },
+    ).catch((error: unknown) => {
+      console.error("Foreground push notification could not be displayed:", error);
+    });
+  });
 }
 
 export async function enablePushNotifications(): Promise<void> {
