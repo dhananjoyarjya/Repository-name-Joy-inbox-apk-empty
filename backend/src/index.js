@@ -978,6 +978,77 @@ async function sendCustomerMessage(event) {
   return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId: body.clientMessageId });
 }
 
+
+async function sendCustomerMediaMessage(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(key => !["phoneNumberId", "to", "chatId", "fileBase64", "mimeType", "filename", "type", "caption", "clientMessageId"].includes(key)) ||
+      typeof body.phoneNumberId !== "string" || !/^[0-9]{5,32}$/.test(body.phoneNumberId) ||
+      typeof body.to !== "string" || !/^\\+?[0-9]{6,20}$/.test(body.to) ||
+      (body.chatId !== undefined && body.chatId !== body.to) ||
+      typeof body.fileBase64 !== "string" ||
+      typeof body.mimeType !== "string" ||
+      typeof body.clientMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.clientMessageId)) {
+    return jsonResponse(event, 400, { error: "Valid WhatsApp number, recipient, media and client message ID are required." });
+  }
+  if (!isSubscriptionEntitled(workspace.subscription)) {
+    return jsonResponse(event, 402, { error: "Your free trial has ended. Choose a plan to continue sending WhatsApp messages.", code: "SUBSCRIPTION_REQUIRED", subscriptionStatus: getSubscriptionStatus(workspace.subscription) });
+  }
+  const number = await getWhatsAppNumber(body.phoneNumberId);
+  if (!number || number.workspaceId !== workspace.workspaceId) {
+    return jsonResponse(event, 404, { error: "WhatsApp number is not connected to this workspace." });
+  }
+  const to = normalizePhoneNumber(body.to);
+  if (to !== normalizePhoneNumber(body.chatId || body.to)) return jsonResponse(event, 400, { error: "Recipient and chat ID must match." });
+  const maxEncodedLength = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4;
+  if (!body.fileBase64 || body.fileBase64.length > maxEncodedLength || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.fileBase64)) {
+    return jsonResponse(event, 400, { error: "Media payload is invalid or exceeds 3 MB." });
+  }
+  const buffer = Buffer.from(body.fileBase64, "base64");
+  if (buffer.toString("base64") !== body.fileBase64) return jsonResponse(event, 400, { error: "Media payload is not valid base64." });
+  let mimeType;
+  try { mimeType = validateMedia(body.mimeType, buffer.length, MAX_UPLOAD_BYTES); }
+  catch (error) { return jsonResponse(event, 400, { error: error.message }); }
+  const type = mimeType.startsWith("image/") ? "image" : mimeType.startsWith("video/") ? "video" : mimeType.startsWith("audio/") ? "audio" : "document";
+  if (body.type !== type) return jsonResponse(event, 400, { error: "File type does not match the selected attachment type." });
+  const caption = String(body.caption || "").trim();
+  const filename = String(body.filename || "attachment").replace(/[\\/\\r\\n]/g, "_").slice(0, 180);
+  if (caption.length > 1024 || (type === "audio" && caption)) return jsonResponse(event, 400, { error: "Caption is invalid for this media type." });
+  const payloadHash = hashSendPayload({ workspaceId: workspace.workspaceId, phoneNumberId: body.phoneNumberId, to, type, caption, filename, mimeType, contentHash: crypto.createHash("sha256").update(buffer).digest("hex") });
+  const claim = await workspaceChatStore.claimSendRequest(workspace.workspaceId, to, body.clientMessageId, payloadHash);
+  if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId: body.clientMessageId });
+  if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId: body.clientMessageId });
+  let stored;
+  let sendStarted = false;
+  try {
+    const credentials = await getWhatsAppCredentials(number);
+    const uploaded = await uploadWhatsAppMedia(buffer, mimeType, filename, credentials);
+    stored = await saveMessageMedia(to, crypto.randomUUID(), buffer, mimeType, filename, workspace.workspaceId);
+    sendStarted = true;
+    const result = await sendWhatsAppMedia(to, type, uploaded.mediaId, caption, filename, undefined, credentials);
+    const timestamp = new Date();
+    const preview = caption || type[0].toUpperCase() + type.slice(1);
+    await workspaceChatStore.putMessage(workspace.workspaceId, to, {
+      messageId: result.messageId, clientMessageId: body.clientMessageId, direction: "outgoing", type, text: caption,
+      timestamp, status: "sent", sender: "business", source: "customer_dashboard",
+      mediaId: uploaded.mediaId, mediaStoragePath: stored.storagePath, mediaMimeType: stored.mimeType,
+      mediaSize: stored.size, mediaFilename: filename
+    }, { createOnly: true });
+    await workspaceChatStore.putChat(workspace.workspaceId, to, { customerPhone: to, lastMessage: preview, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
+    await workspaceChatStore.upsertChatIndex(workspace.workspaceId, to, { customerPhone: to, lastMessage: preview, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
+    await workspaceChatStore.completeSendRequest(claim.ref, result.messageId);
+    return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId: body.clientMessageId });
+  } catch (error) {
+    if (stored?.storagePath && (!sendStarted || error.definitive)) await deleteMessageMedia(stored.storagePath).catch(() => {});
+    await workspaceChatStore.markSendRequestFailed(claim.ref, error).catch(() => {});
+    throw error;
+  }
+}
+
 async function getCustomerSubscription(event) {
   const customer = await authenticateCustomer(event);
   const workspace = await getWorkspaceForUser(customer.sub);
@@ -1314,7 +1385,7 @@ exports.handler = async (event) => {
     }
   }
 
-  if (method === "POST" && path.endsWith("/customer/send")) {
+  if (method === "POST" && path.endsWith("/customer/send-media")) {\n    try { return await sendCustomerMediaMessage(event); }\n    catch (error) { console.error("Send customer media failed:", { message: error.message, statusCode: error.statusCode }); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer media could not be sent.", retryable: error.retryable ?? !error.definitive }); }\n  }\n\n  if (method === "POST" && path.endsWith("/customer/send")) {
     try { return await sendCustomerMessage(event); }
     catch (error) {
       console.error("Send customer message failed:", error);
