@@ -28,7 +28,7 @@ async function graphRequest(path, accessToken, options = {}) {
 
 async function subscribeWhatsAppApp(wabaId, accessToken, options = {}) {
   const version = process.env.GRAPH_API_VERSION || "v26.0";
-  if (!/^v\\d+\\.\\d+$/.test(version)) throw new Error("GRAPH_API_VERSION is invalid.");
+  if (!/^v[0-9]+[.][0-9]+$/.test(version)) throw new Error("GRAPH_API_VERSION is invalid.");
   const url = new URL(`https://graph.facebook.com/${version}/${validateMetaId(wabaId, "WABA ID")}/subscribed_apps`);
   url.searchParams.set("access_token", accessToken);
   const response = await (options.fetch || fetch)(url, { method: "POST" });
