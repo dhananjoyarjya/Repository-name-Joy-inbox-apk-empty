@@ -4,6 +4,7 @@ const { verifyMetaSignature, getRawBody } = require("./security");
 const { normalizePhoneNumber, sendWhatsAppText } = require("./whatsapp");
 const { downloadWhatsAppMedia } = require("./media");
 const { OWNER_UID } = require("./owner");
+const { getChat, findMessage, saveChat, saveMessageIfAbsent, getDeletedChat, updateMessageById } = require("./awsRepository");
 const { sendIncomingTextNotification } = require("./push");
 
 function getVerifyToken() {
@@ -70,181 +71,66 @@ async function verifyWebhook(event) {
 }
 
 async function saveIncomingMessage(message, contactName) {
-  const db = getDb();
-
   const phone = normalizePhoneNumber(message.from);
   const messageId = message.id;
+  if (!phone || !messageId) return false;
 
-  if (!phone || !messageId) {
-    return false;
-  }
+  const timestamp = message.timestamp ? new Date(Number(message.timestamp) * 1000) : new Date();
+  if (Number.isNaN(timestamp.getTime())) return false;
+  const existingMessage = await findMessage(OWNER_UID, phone, messageId);
+  if (existingMessage) return false;
 
-  const timestamp = message.timestamp
-    ? new Date(Number(message.timestamp) * 1000)
-    : new Date();
-  const contextMessageId =
-    typeof message.context?.id === "string" &&
-    /^[A-Za-z0-9._:-]{1,256}$/.test(message.context.id)
-      ? message.context.id
-      : "";
-  let contextMessageData = null;
-  let replyToMessageDocumentId = contextMessageId;
-  if (contextMessageId) {
-    const contextSnapshot = await db
-      .collection("chats")
-      .doc(phone)
-      .collection("messages")
-      .doc(contextMessageId)
-      .get();
-    if (contextSnapshot.exists) {
-      contextMessageData = contextSnapshot.data();
-      replyToMessageDocumentId = contextSnapshot.id;
-    }
-  }
-  const deletedChatRef = db.collection("deletedChats").doc(phone);
-  const deletionSnapshot = await deletedChatRef.get();
-  if (shouldSuppressInbound(deletionSnapshot, timestamp)) return false;
+  const deletion = await getDeletedChat(OWNER_UID, phone);
+  if (shouldSuppressInbound({ exists: Boolean(deletion), data: () => deletion || {} }, timestamp)) return false;
 
+  const contextMessageId = typeof message.context?.id === "string" && /^[A-Za-z0-9._:-]{1,256}$/.test(message.context.id) ? message.context.id : "";
+  const contextMessageData = contextMessageId ? await findMessage(OWNER_UID, phone, contextMessageId) : null;
   const mediaMessage = message[message.type] || {};
-  const text =
-    message.type === "text"
-      ? String(message.text?.body || "")
-      : String(
-          mediaMessage.caption ||
-          mediaMessage.title ||
-          (message.type === "location" && message.location
-            ? `${message.location.latitude}, ${message.location.longitude}`
-            : `${message.type || "Unsupported"} message`)
-        );
+  const text = message.type === "text"
+    ? String(message.text?.body || "")
+    : String(mediaMessage.caption || mediaMessage.title || (message.type === "location" && message.location ? String(message.location.latitude) + ", " + String(message.location.longitude) : String(message.type || "Unsupported") + " message"));
   const mediaId = mediaMessage.id || "";
   let media = null;
   let mediaError = "";
-
   if (mediaId) {
-    try {
-      media = await downloadWhatsAppMedia(
-        mediaId,
-        phone,
-        messageId,
-        mediaMessage.filename
-      );
-    } catch (error) {
-      mediaError =
-        error instanceof Error ? error.message : "Media could not be retrieved.";
-      console.error("Incoming media retrieval failed:", mediaError);
-    }
+    try { media = await downloadWhatsAppMedia(mediaId, phone, messageId, mediaMessage.filename); }
+    catch (error) { mediaError = error instanceof Error ? error.message : "Media could not be retrieved."; console.error("Incoming media retrieval failed:", mediaError); }
   }
 
-  const chatRef = db.collection("chats").doc(phone);
+  const messageRecord = {
+    messageId, chatId: phone, direction: "incoming", type: String(message.type || "unknown"), text, timestamp,
+    status: "received", source: "whatsapp", sender: phone,
+    mediaId: media?.mediaId || mediaId || null, mediaStoragePath: media?.storagePath || null,
+    mediaMimeType: media?.mimeType || mediaMessage.mime_type || null, mediaSize: media?.size || Number(mediaMessage.file_size) || null,
+    mediaFilename: String(mediaMessage.filename || "").slice(0, 180) || null, mediaSha256: media?.sha256 || null, mediaDownloadError: mediaError || null,
+    ...(contextMessageId ? {
+      replyToMessageId: contextMessageData?.messageId || contextMessageId,
+      replyToMessageText: String(contextMessageData?.text || ""),
+      replyToMessageSender: contextMessageData?.direction === "outgoing" ? "You" : String(contextMessageData?.sender || contactName || phone),
+      replyToMessageType: String(contextMessageData?.type || "unknown")
+    } : {})
+  };
+  const saved = await saveMessageIfAbsent(OWNER_UID, phone, messageRecord);
+  if (!saved.created) return false;
 
-  const messageRef = chatRef
-    .collection("messages")
-    .doc(messageId);
-
-  if ((await messageRef.get()).exists) {
-    return false;
-  }
-
-  let created = false;
-  await db.runTransaction(async (transaction) => {
-    created = false;
-    const existingMessage = await transaction.get(messageRef);
-
-    if (existingMessage.exists) {
-      return;
-    }
-
-    const currentDeletion = await transaction.get(deletedChatRef);
-    if (shouldSuppressInbound(currentDeletion, timestamp)) return;
-
-    created = true;
-
-    const chatSnapshot = await transaction.get(chatRef);
-
-    const previousUnread = chatSnapshot.exists
-      ? Number(chatSnapshot.data().unreadCount || 0)
-      : 0;
-
-    transaction.set(messageRef, {
-      messageId,
-      chatId: phone,
-      direction: "incoming",
-      type: String(message.type || "unknown"),
-      text,
-      timestamp,
-      status: "received",
-      source: "whatsapp",
-      sender: phone,
-      mediaId: media?.mediaId || mediaId || null,
-      mediaStoragePath: media?.storagePath || null,
-      mediaMimeType: media?.mimeType || mediaMessage.mime_type || null,
-      mediaSize: media?.size || Number(mediaMessage.file_size) || null,
-      mediaFilename: String(mediaMessage.filename || "").slice(0, 180) || null,
-      mediaSha256: media?.sha256 || null,
-      mediaDownloadError: mediaError || null,
-      ...(contextMessageId ? {
-        replyToMessageId: replyToMessageDocumentId,
-        replyToMessageText: String(contextMessageData?.text || ""),
-        replyToMessageSender: contextMessageData?.direction === "outgoing"
-          ? "You"
-          : String(contextMessageData?.sender || contactName || phone),
-        replyToMessageType: String(contextMessageData?.type || "unknown")
-      } : {})
-    });
-
-    transaction.set(
-      chatRef,
-      {
-        customerPhone: phone,
-        customerName: contactName || phone,
-        lastMessage: text,
-        lastMessageAt: timestamp,
-        lastMessageDirection: "incoming",
-        unreadCount: previousUnread + 1,
-        pinned: chatSnapshot.exists
-          ? Boolean(chatSnapshot.data().pinned)
-          : false,
-        archived: chatSnapshot.exists
-          ? Boolean(chatSnapshot.data().archived)
-          : false,
-        updatedAt: new Date()
-      },
-      { merge: true }
-    );
+  const previousChat = await getChat(OWNER_UID, phone);
+  await saveChat(OWNER_UID, phone, {
+    customerPhone: phone, customerName: contactName || phone, lastMessage: text,
+    lastMessageAt: timestamp.toISOString(), lastMessageDirection: "incoming",
+    unreadCount: Number(previousChat?.unreadCount || 0) + 1,
+    pinned: Boolean(previousChat?.pinned), archived: Boolean(previousChat?.archived)
   });
 
-  if (!created) return false;
-
   try {
-    const contactRef = db
-      .collection("users")
-      .doc(OWNER_UID)
-      .collection("contacts")
-      .doc(phone);
-    await db.runTransaction(async (transaction) => {
+    const contactRef = getDb().collection("users").doc(OWNER_UID).collection("contacts").doc(phone);
+    await getDb().runTransaction(async (transaction) => {
       const contactSnapshot = await transaction.get(contactRef);
-      const contact = {
-        phone: `+${phone}`,
-        phoneId: phone,
-        source: contactSnapshot.exists
-          ? contactSnapshot.data().source || "whatsapp"
-          : "whatsapp",
-        lastSeenAt: new Date(),
-        updatedAt: new Date()
-      };
-      if (!contactSnapshot.exists) {
-        contact.name = contactName || `+${phone}`;
-        contact.email = "";
-        contact.notes = "";
-        contact.createdAt = new Date();
-      }
+      const contact = { phone: "+" + phone, phoneId: phone, source: contactSnapshot.exists ? contactSnapshot.data().source || "whatsapp" : "whatsapp", lastSeenAt: new Date(), updatedAt: new Date() };
+      if (!contactSnapshot.exists) { contact.name = contactName || "+" + phone; contact.email = ""; contact.notes = ""; contact.createdAt = new Date(); }
       transaction.set(contactRef, contact, { merge: true });
     });
-  } catch (error) {
-    console.error("WhatsApp contact sync failed:", error);
-  }
-
-  return created;
+  } catch (error) { console.error("WhatsApp contact sync failed:", error); }
+  return true;
 }
 
 async function maybeSendGreeting(phone, inboundMessage) {
@@ -325,41 +211,15 @@ async function maybeSendGreeting(phone, inboundMessage) {
 }
 
 async function updateMessageStatus(status) {
-  const db = getDb();
-
   const messageId = status.id;
   const recipient = normalizePhoneNumber(status.recipient_id);
   const nextStatus = status.status;
-
-  if (
-    !messageId ||
-    !recipient ||
-    !["sent", "delivered", "read", "failed"].includes(nextStatus)
-  ) {
-    return;
-  }
-
-  const messageRef = db
-    .collection("chats")
-    .doc(recipient)
-    .collection("messages")
-    .doc(messageId);
-
-  await db.runTransaction(async (transaction) => {
-    const snapshot = await transaction.get(messageRef);
-    if (!snapshot.exists) return;
-
-    const currentStatus = snapshot.data().status;
-    const rank = { failed: 0, sent: 1, delivered: 2, read: 3 };
-    if (rank[nextStatus] <= (rank[currentStatus] ?? -1)) {
-      return;
-    }
-
-    transaction.update(messageRef, {
-      status: nextStatus,
-      statusUpdatedAt: new Date()
-    });
-  });
+  if (!messageId || !recipient || !["sent", "delivered", "read", "failed"].includes(nextStatus)) return;
+  const current = await findMessage(OWNER_UID, recipient, messageId);
+  if (!current) return;
+  const rank = { failed: 0, sending: 0, sent: 1, delivered: 2, read: 3 };
+  if (rank[nextStatus] <= (rank[current.status] ?? -1)) return;
+  await updateMessageById(OWNER_UID, recipient, messageId, { status: nextStatus, statusUpdatedAt: new Date().toISOString() });
 }
 
 async function processWebhookPayload(payload) {
