@@ -807,7 +807,7 @@ function validateQuickReplyBody(body) {
 function validateQuickReplyBody(body) {
   if (!body || typeof body !== "object" || Array.isArray(body)) return null;
   const title = typeof body.title === "string" ? body.title.trim() : "";
-  const shortcut = typeof body.shortcut === "string" ? body.shortcut.trim().replace(/^\\/+/, "").toLowerCase() : "";
+  const shortcut = typeof body.shortcut === "string" ? body.shortcut.trim().replace(/^\/+/, "").toLowerCase() : "";
   const message = typeof body.message === "string" ? body.message.trim() : "";
   if (!title || !message || title.length > 60 || shortcut.length > 30 || message.length > 4096) return null;
   return { title, shortcut, message };
@@ -927,6 +927,37 @@ async function removeCustomerContact(event) {
     return jsonResponse(event, 400, { error: "A valid contact ID is required." });
   }
   await workspaceChatStore.deleteContact(workspace.workspaceId, body.id);
+  return jsonResponse(event, 200, { success: true });
+}
+
+async function updateCustomerChatState(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  const fields = ["pinned", "archived", "markRead"];
+  const chatId = normalizePhoneNumber(body?.chatId);
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      typeof body.chatId !== "string" || !/^\+?\d{6,20}$/.test(body.chatId) || !chatId ||
+      Object.keys(body).some(key => !["chatId", ...fields].includes(key))) {
+    return jsonResponse(event, 400, { error: "Valid chatId and supported chat state fields are required." });
+  }
+  const updates = {};
+  for (const field of fields) {
+    if (Object.hasOwn(body, field)) {
+      if (typeof body[field] !== "boolean") return jsonResponse(event, 400, { error: `${field} must be a boolean.` });
+      if (field === "markRead") {
+        if (body.markRead) { updates.unreadCount = 0; updates.lastReadAt = new Date().toISOString(); }
+      } else updates[field] = body[field];
+    }
+  }
+  if (!Object.keys(updates).length) return jsonResponse(event, 400, { error: "At least one chat state update is required." });
+  try { await workspaceChatStore.updateChatState(workspace.workspaceId, chatId, updates); }
+  catch (error) {
+    if (error.name === "ConditionalCheckFailedException") return jsonResponse(event, 404, { error: "Conversation was not found." });
+    throw error;
+  }
   return jsonResponse(event, 200, { success: true });
 }
 
@@ -1537,6 +1568,11 @@ exports.handler = async (event) => {
   if (method === "DELETE" && path.endsWith("/customer/quick-replies")) {
     try { return await removeCustomerQuickReply(event); }
     catch (error) { console.error("Delete customer Quick Reply failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick Reply could not be deleted." }); }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/chat-state")) {
+    try { return await updateCustomerChatState(event); }
+    catch (error) { console.error("Update customer chat state failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Conversation could not be updated." }); }
   }
 
   if (method === "GET" && path.endsWith("/customer/chats")) {
