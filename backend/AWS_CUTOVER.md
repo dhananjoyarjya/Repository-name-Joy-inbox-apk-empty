@@ -56,7 +56,7 @@ AWS_REGION=ap-south-1 JOY_INBOX_TABLE=JoyInboxMessages COGNITO_OWNER_SUB=9113ad9
 
 # 2) Legacy Firestore chats/messages, contacts, quick replies, greeting settings,
 #    deleted-chat markers, FCM device tokens, and Firebase Storage media
-AWS_REGION=ap-south-1 JOY_INBOX_TABLE=JoyInboxMessages COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf FIREBASE_STORAGE_BUCKET=YOUR_EXISTING_FIREBASE_BUCKET npm run migrate-firestore-data
+AWS_REGION=ap-south-1 JOY_INBOX_TABLE=JoyInboxMessages COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf FIREBASE_STORAGE_BUCKET=joy-inbox.firebasestorage.app npm run migrate-firestore-data
 AWS_REGION=ap-south-1 JOY_INBOX_TABLE=JoyInboxMessages COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf FIREBASE_STORAGE_BUCKET=YOUR_EXISTING_FIREBASE_BUCKET npm run migrate-firestore-data -- --apply
 ```
 
