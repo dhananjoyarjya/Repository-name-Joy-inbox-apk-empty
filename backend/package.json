@@ -6,7 +6,8 @@
   "main": "src/index.js",
   "type": "commonjs",
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "migrate-owner-data": "node scripts/migrate-owner-partition.js"
   },
   "engines": {
     "node": "22.x"
