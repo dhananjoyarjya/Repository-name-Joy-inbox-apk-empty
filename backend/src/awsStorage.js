@@ -85,6 +85,51 @@ async function updateRecord(PK, SK, fields) {
   }));
 }
 
+
+async function incrementCounterIfBelow(PK, SK, limit) {
+  assertKey(PK, SK);
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new TypeError("A positive counter limit is required.");
+  try {
+    const result = await documentClient.send(new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: { PK, SK },
+      UpdateExpression: "SET #count = if_not_exists(#count, :zero) + :one, #entityType = :entityType, #updatedAt = :now",
+      ConditionExpression: "attribute_not_exists(#count) OR #count < :limit",
+      ExpressionAttributeNames: { "#count": "count", "#entityType": "entityType", "#updatedAt": "updatedAt" },
+      ExpressionAttributeValues: { ":zero": 0, ":one": 1, ":limit": limit, ":entityType": "USAGE", ":now": new Date().toISOString() },
+      ReturnValues: "UPDATED_NEW"
+    }));
+    return Number(result.Attributes?.count || 0);
+  } catch (error) {
+    if (error.name === "ConditionalCheckFailedException") {
+      const quotaError = new Error("Your message quota is exhausted. Upgrade your plan to continue sending.");
+      quotaError.statusCode = 402;
+      quotaError.code = "MESSAGE_QUOTA_EXCEEDED";
+      quotaError.retryable = false;
+      throw quotaError;
+    }
+    throw error;
+  }
+}
+
+async function decrementCounter(PK, SK) {
+  assertKey(PK, SK);
+  try {
+    await documentClient.send(new UpdateCommand({
+      TableName: TABLE_NAME,
+      Key: { PK, SK },
+      UpdateExpression: "SET #count = #count - :one, #updatedAt = :now",
+      ConditionExpression: "attribute_exists(#count) AND #count > :zero",
+      ExpressionAttributeNames: { "#count": "count", "#updatedAt": "updatedAt" },
+      ExpressionAttributeValues: { ":one": 1, ":zero": 0, ":now": new Date().toISOString() }
+    }));
+    return true;
+  } catch (error) {
+    if (error.name === "ConditionalCheckFailedException") return false;
+    throw error;
+  }
+}
+
 async function queryPartition(PK, options = {}) {
   if (typeof PK !== "string" || !PK) throw new TypeError("A partition key is required.");
   const result = await documentClient.send(new QueryCommand({
@@ -174,6 +219,8 @@ module.exports = {
   putRecord,
   createRecordIfAbsent,
   updateRecord,
+  incrementCounterIfBelow,
+  decrementCounter,
   queryPartition,
   deleteRecord,
   createMediaUploadUrl,
