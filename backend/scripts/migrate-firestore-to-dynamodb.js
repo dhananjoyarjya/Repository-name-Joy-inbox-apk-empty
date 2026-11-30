@@ -12,7 +12,7 @@ const APPLY = process.argv.includes("--apply");
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }), {
   marshallOptions: { removeUndefinedValues: true },
 });
-const counts = { scanned: 0, copied: 0, alreadyPresent: 0, skipped: 0, mediaCopied: 0, mediaMissing: 0 };
+const counts = { scanned: 0, copied: 0, alreadyPresent: 0, skipped: 0, mediaFound: 0, mediaCopied: 0, mediaMissing: 0 };
 
 function asDate(value, fallback = new Date()) {
   if (value && typeof value.toDate === "function") return value.toDate();
@@ -90,14 +90,17 @@ async function migrateChats(db, storageBucket) {
         const legacyFile = storageBucket.file(message.mediaStoragePath);
         const [exists] = await legacyFile.exists();
         if (exists) {
-          const [[buffer], [metadata]] = await Promise.all([legacyFile.download(), legacyFile.getMetadata()]);
-          await putMediaObject({
-            key: message.mediaStoragePath,
-            buffer,
-            contentType: metadata.contentType || message.mediaMimeType || "application/octet-stream",
-            filename: metadata.metadata?.originalName || message.mediaFilename || "attachment",
-          });
-          counts.mediaCopied += 1;
+          counts.mediaFound += 1;
+          if (APPLY) {
+            const [[buffer], [metadata]] = await Promise.all([legacyFile.download(), legacyFile.getMetadata()]);
+            await putMediaObject({
+              key: message.mediaStoragePath,
+              buffer,
+              contentType: metadata.contentType || message.mediaMimeType || "application/octet-stream",
+              filename: metadata.metadata?.originalName || message.mediaFilename || "attachment",
+            });
+            counts.mediaCopied += 1;
+          }
         } else {
           counts.mediaMissing += 1;
         }
