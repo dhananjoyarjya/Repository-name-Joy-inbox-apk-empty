@@ -2,6 +2,12 @@ name: Build AWS Lambda deployment ZIP
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "backend/**"
+      - ".github/workflows/build-lambda-deployment.yml"
   push:
     branches:
       - main
