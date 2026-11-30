@@ -170,6 +170,83 @@ async function sendWhatsAppMedia(to, type, mediaId, caption, filename, contextMe
   return { messageId, response: result };
 }
 
+
+function getTemplateConfiguration() {
+  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
+  const businessAccountId = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
+  if (!accessToken || !businessAccountId) {
+    const error = new Error("WhatsApp Business Account ID and API access token are required for template management.");
+    error.statusCode = 503;
+    throw error;
+  }
+  return { accessToken, businessAccountId };
+}
+
+async function listWhatsAppTemplates() {
+  const { accessToken, businessAccountId } = getTemplateConfiguration();
+  const templates = [];
+  let nextUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(businessAccountId)}/message_templates?fields=name,status,language,category,components&limit=100`;
+  for (let page = 0; nextUrl && page < 10; page += 1) {
+    const response = await fetch(nextUrl, { headers: { Authorization: `Bearer ${accessToken}` } });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(result?.error?.message || "WhatsApp templates could not be loaded.");
+      error.statusCode = 502;
+      throw error;
+    }
+    if (Array.isArray(result.data)) templates.push(...result.data);
+    nextUrl = typeof result.paging?.next === "string" ? result.paging.next : null;
+  }
+  return templates.map((item) => ({
+    name: String(item.name || ""),
+    status: String(item.status || ""),
+    language: String(item.language || ""),
+    category: String(item.category || ""),
+    components: Array.isArray(item.components) ? item.components : []
+  }));
+}
+
+async function sendWhatsAppTemplate(to, name, language, components = []) {
+  const { accessToken } = getTemplateConfiguration();
+  const recipient = normalizePhoneNumber(to);
+  if (!recipient || !/^[a-z0-9_]{1,512}$/.test(String(name || "")) || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(String(language || ""))) {
+    throw definitiveError("A valid recipient, approved template name, and language are required.");
+  }
+  if (!Array.isArray(components) || components.length > 10 || components.some((item) => !item || typeof item !== "object" || Array.isArray(item) || !["header", "body", "button"].includes(item.type) || !Array.isArray(item.parameters || []) || (item.parameters || []).length > 10)) {
+    throw definitiveError("Template components are invalid.");
+  }
+  const approved = await listWhatsAppTemplates();
+  if (!approved.some((item) => item.name === name && item.language === language && item.status === "APPROVED")) {
+    throw definitiveError("Only templates approved by WhatsApp can be sent.");
+  }
+  const startedAt = Date.now();
+  let response;
+  try {
+    response = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(process.env.PHONE_NUMBER_ID || "")}/messages`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: recipient,
+        type: "template",
+        template: { name, language: { code: language }, ...(components.length ? { components } : {}) }
+      })
+    });
+  } catch (error) {
+    logWhatsAppLatency(startedAt, "template", "network_error");
+    throw error;
+  }
+  const result = await readSendResponse(response, startedAt, "template", "WhatsApp template could not be sent.");
+  const messageId = result?.messages?.[0]?.id;
+  if (!messageId) {
+    const error = new Error("WhatsApp did not return a template message ID.");
+    error.retryable = true;
+    throw error;
+  }
+  return { messageId, response: result };
+}
+
 async function checkWhatsAppConnection() {
   const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
   const phoneNumberId = process.env.PHONE_NUMBER_ID;
@@ -207,5 +284,7 @@ module.exports = {
   normalizePhoneNumber,
   sendWhatsAppText,
   sendWhatsAppMedia,
-  checkWhatsAppConnection
+  checkWhatsAppConnection,
+  listWhatsAppTemplates,
+  sendWhatsAppTemplate
 };
