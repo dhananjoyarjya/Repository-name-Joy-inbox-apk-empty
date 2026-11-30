@@ -587,7 +587,7 @@ async function sendTemplateMessage(event) {
   const name = String(body.name || "");
   const language = String(body.language || "");
   const components = body.components === undefined ? [] : body.components;
-  if (!to || !chatId || to !== chatId || !/^\\d{6,20}$/.test(chatId)) return jsonResponse(event, 400, { error: "A valid matching recipient and conversation are required." });
+  if (!to || !chatId || to !== chatId || !/^\d{6,20}$/.test(chatId)) return jsonResponse(event, 400, { error: "A valid matching recipient and conversation are required." });
   if (!Array.isArray(components)) return jsonResponse(event, 400, { error: "Template components must be an array." });
   const clientMessageId = getClientMessageId(body.clientMessageId);
   const payloadHash = hashSendPayload({ to, name, language, components });
