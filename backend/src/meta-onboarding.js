@@ -26,6 +26,22 @@ async function graphRequest(path, accessToken, options = {}) {
   return data;
 }
 
+async function subscribeWhatsAppApp(wabaId, accessToken, options = {}) {
+  const version = process.env.GRAPH_API_VERSION || "v26.0";
+  if (!/^v\\d+\\.\\d+$/.test(version)) throw new Error("GRAPH_API_VERSION is invalid.");
+  const url = new URL(`https://graph.facebook.com/${version}/${validateMetaId(wabaId, "WABA ID")}/subscribed_apps`);
+  url.searchParams.set("access_token", accessToken);
+  const response = await (options.fetch || fetch)(url, { method: "POST" });
+  let data;
+  try { data = await response.json(); } catch { data = null; }
+  if (!response.ok || data?.error || data?.success !== true) {
+    const error = new Error("Meta could not subscribe the WhatsApp Business Account to Joy Inbox webhooks. Check app webhook setup and permissions.");
+    error.statusCode = response.status >= 400 && response.status < 500 ? 400 : 502;
+    throw error;
+  }
+  return true;
+}
+
 async function exchangeEmbeddedSignup({ code, wabaId, phoneNumberId }, options = {}) {
   if (typeof code !== "string" || code.length < 10 || code.length > 4096 || /\s/.test(code)) {
     const error = new Error("A valid, unused Meta signup authorization code is required.");
@@ -76,6 +92,7 @@ async function exchangeEmbeddedSignup({ code, wabaId, phoneNumberId }, options =
 
 async function connectCustomerWhatsApp(workspaceId, signup, options = {}) {
   const verified = await exchangeEmbeddedSignup(signup, options);
+  await subscribeWhatsAppApp(verified.wabaId, verified.accessToken, options);
   const secret = await createWhatsAppCredentialSecret({
     accessToken: verified.accessToken,
     phoneNumberId: verified.phoneNumberId,
@@ -96,4 +113,4 @@ async function connectCustomerWhatsApp(workspaceId, signup, options = {}) {
   };
 }
 
-module.exports = { validateMetaId, exchangeEmbeddedSignup, connectCustomerWhatsApp };
+module.exports = { validateMetaId, exchangeEmbeddedSignup, subscribeWhatsAppApp, connectCustomerWhatsApp };
