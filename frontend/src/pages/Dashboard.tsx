@@ -20,6 +20,7 @@ import {
   CircleX,
   Copy,
   Forward,
+  FileText,
   Inbox,
   Loader2,
   LogOut,
@@ -40,7 +41,7 @@ import {
   X,
 } from "lucide-react";
 import { MotionConfig, motion } from "framer-motion";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import MessageMedia from "../components/MessageMedia";
 import ContactsPanel from "../components/ContactsPanel";
 import { useAuth } from "../context/AuthContext";
@@ -69,14 +70,18 @@ import {
   updateWhatsAppMessageState,
   validateWhatsAppAttachment,
   getWhatsAppConnectionStatus,
+  getCustomerSubscription,
+  type CustomerSubscription,
   getGreetingSettings,
   saveGreetingSettings,
 } from "../services/whatsapp";
 import { mergeChatMessages } from "../services/messageReconciliation";
 import QuickReplies from "../components/QuickReplies";
+import WhatsAppTemplatesPanel from "../components/WhatsAppTemplatesPanel";
+import WhatsAppTemplateComposer from "../components/WhatsAppTemplateComposer";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
 
-type View = "chats" | "contacts" | "replies" | "archived" | "settings";
+type View = "chats" | "contacts" | "replies" | "templates" | "archived" | "settings";
 type ChatFilter = "all" | "unread" | "pinned";
 type Theme = "light" | "dark" | "system";
 type ContactRequest = { name: string; phone: string };
@@ -231,6 +236,7 @@ export default function Dashboard() {
   );
   const [notificationsBusy, setNotificationsBusy] = useState(false);
   const [notificationError, setNotificationError] = useState("");
+  const [subscription, setSubscription] = useState<CustomerSubscription | null>(null);
   const [connectionStatus, setConnectionStatus] = useState<Awaited<ReturnType<typeof getWhatsAppConnectionStatus>> | null>(null);
   const [checkingConnection, setCheckingConnection] = useState(false);
   const [connectionError, setConnectionError] = useState("");
@@ -318,6 +324,21 @@ export default function Dashboard() {
       history.scrollHeight - history.clientHeight - history.scrollTop <= 80;
     if (nearBottomRef.current) setNewMessageCount(0);
   }
+
+  useEffect(() => {
+    let current = true;
+    if (!user) {
+      setSubscription(null);
+      return;
+    }
+    void getCustomerSubscription()
+      .then((value) => { if (current) setSubscription(value); })
+      .catch((subscriptionError: unknown) => {
+        console.error("Customer subscription status could not be loaded:", subscriptionError);
+        if (current) setSubscription(null);
+      });
+    return () => { current = false; };
+  }, [user?.uid]);
 
   useEffect(() => () => {
     uploadController.current?.abort();
@@ -1763,6 +1784,7 @@ export default function Dashboard() {
     { key: "chats", label: "Chats", icon: Inbox },
     { key: "contacts", label: "Contacts", icon: ContactRound },
     { key: "replies", label: "Quick replies", icon: MessageSquareText },
+    { key: "templates", label: "Templates", icon: FileText },
     { key: "archived", label: "Archived", icon: Archive },
     { key: "settings", label: "Settings", icon: Settings },
   ];
@@ -1819,13 +1841,30 @@ export default function Dashboard() {
             <div>
               <p className="eyebrow">Made by Dhananjoy</p>
               <h1>
-                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : "Settings"}
+                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : view === "templates" ? "Templates" : "Settings"}
               </h1>
             </div>
             <span className={`connection-indicator ${listError ? "offline" : ""}`} title="Conversation updates use a Firestore listener">
               <i /> {listError ? "Offline" : loadingChats ? "Connecting" : "Live updates"}
             </span>
           </header>
+
+          {subscription && (
+            <div role="status" style={{
+              margin: "12px 16px 0", padding: "12px 14px", borderRadius: 12,
+              border: "1px solid var(--border, #e5e7eb)",
+              background: subscription.status === "expired" ? "rgba(220, 38, 38, 0.08)" : "rgba(16, 185, 129, 0.08)",
+              color: "inherit", fontSize: 13, lineHeight: 1.45
+            }}>
+              <strong>{subscription.status === "trialing" ? "Free trial active" :
+                subscription.status === "expired" ? "Free trial ended" :
+                subscription.status === "active" ? "Subscription active" : `Subscription: ${subscription.status}`}</strong>
+              {subscription.status === "trialing" && (
+                <div>{Math.ceil(subscription.remainingSeconds / 86400)} day(s) remaining · Ends {subscription.trialEndsAt ? new Date(subscription.trialEndsAt).toLocaleString() : "soon"}</div>
+              )}
+              {subscription.status === "expired" && <div>Choose a plan to restore WhatsApp message sending.</div>}
+            </div>
+          )}
 
           {selectedChatIds.size > 0 && (
             <div className="chat-selection-toolbar" aria-live="polite">
@@ -1951,6 +1990,7 @@ export default function Dashboard() {
                 <p className="helper-text">Enable push notifications to receive new incoming WhatsApp text messages while Joy Inbox is in the background. Browser and Android notification settings control sound.</p>
                 {notificationError && <p className="contacts-error" role="alert">{notificationError}</p>}
                 <p className="settings-section-title">Connection</p>
+                <Link to="/connect-whatsapp" className="connection-check-button">Connect your WhatsApp Business number</Link>
                 <button type="button" className="connection-check-button" onClick={checkConnection} disabled={checkingConnection}>
                   {checkingConnection ? <Loader2 className="spin" size={16} /> : <RefreshCw size={16} />}
                   {checkingConnection ? "Checking…" : "Check connections"}
@@ -2414,6 +2454,7 @@ export default function Dashboard() {
                     onSlashActiveIndexChange={setSlashActiveIndex}
                   />
                 )}
+                <WhatsAppTemplateComposer recipient={selectedChat.customerPhone} disabled={sending || Boolean(attachment)} />
                 <input
                   ref={fileInput}
                   className="visually-hidden"

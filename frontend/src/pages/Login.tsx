@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { MessageCircle } from "lucide-react";
 import { startLogin } from "../services/auth";
 export default function Login() {
@@ -18,12 +19,13 @@ export default function Login() {
         <div className="mb-7 text-center">
           <div className="mx-auto mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-[#075e54] text-white"><MessageCircle size={34} /></div>
           <h1 className="text-3xl font-bold text-[#075e54]">JOY INBOX</h1>
-          <p className="mt-2 text-sm text-gray-500">Sign in securely with your Joy Inbox account</p>
+          <p className="mt-2 text-sm text-gray-500">Sign in securely to your customer workspace</p>
         </div>
         {error && <p className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">{error}</p>}
         <button type="button" onClick={handleLogin} disabled={loading} className="w-full rounded-xl bg-[#075e54] py-3 font-semibold text-white transition hover:bg-[#064c44] disabled:opacity-60">
           {loading ? "Redirecting to secure sign in..." : "Continue with Cognito"}
         </button>
+        <p className="mt-6 text-center text-sm text-gray-600">New to Joy Inbox? <Link className="font-semibold text-[#075e54] hover:underline" to="/signup">Create your account</Link></p>
         <p className="mt-6 text-center text-xs text-gray-400">Secure sign-in · JOY INBOX</p>
       </section>
     </main>

@@ -16,6 +16,7 @@ const {
   normalizePhoneNumber,
   sendWhatsAppText,
   sendWhatsAppMedia,
+  sendWhatsAppTemplate,
   checkWhatsAppConnection
 } = require("./whatsapp");
 const {
@@ -27,7 +28,19 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { getWorkspaceForUser } = require("./workspaces");
+const { getWorkspaceForUser, getSubscriptionStatus, isSubscriptionEntitled } = require("./workspaces");
+const { getWhatsAppNumber, listWhatsAppNumbersForWorkspace } = require("./whatsapp-registry");
+const { getWhatsAppCredentials } = require("./secrets");
+const { connectCustomerWhatsApp } = require("./meta-onboarding");
+const { listWhatsAppTemplates } = require("./meta-templates");
+const { createWorkspaceChatStore } = require("./workspace-chat-store");
+const { getDocumentClient: getWorkspaceDocumentClient } = require("./dynamodb");
+const { getTableName: getWorkspaceTableName } = require("./dynamodb");
+const { workspaceChatKey, workspaceOwnerIndexKey } = require("./workspace-keys");
+const workspaceChatStore = createWorkspaceChatStore({
+  client: getWorkspaceDocumentClient(),
+  tableName: getWorkspaceTableName()
+});
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -106,6 +119,22 @@ function logLatency(name, startedAt, details = {}) {
     durationMs: Math.max(0, Date.now() - startedAt),
     ...details
   }));
+}
+
+async function connectCustomerWhatsAppRoute(event) {
+  const user = await authenticateCustomer(event);
+  let body;
+  try { body = parseBody(event); }
+  catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).length !== 3 ||
+      Object.keys(body).some(key => !["code", "wabaId", "phoneNumberId"].includes(key))) {
+    return jsonResponse(event, 400, { error: "code, wabaId, and phoneNumberId are required." });
+  }
+  const workspace = await getWorkspaceForUser(user.uid);
+  if (!workspace) return jsonResponse(event, 403, { error: "An active customer workspace is required." });
+  const connected = await connectCustomerWhatsApp(workspace.workspaceId, body);
+  return jsonResponse(event, 201, connected);
 }
 
 async function registerFcmToken(event) {
@@ -444,7 +473,7 @@ async function sendMediaMessage(event) {
   const to = normalizePhoneNumber(body.to);
   const chatId = normalizePhoneNumber(body.chatId);
   if (
-    typeof body.to !== "string" ||
+      typeof body.to !== "string" || !/^\+?[0-9]{6,20}$/.test(body.to) ||
     typeof body.chatId !== "string" ||
     !/^\+?\d{6,20}$/.test(body.to) ||
     !/^\+?\d{6,20}$/.test(body.chatId) ||
@@ -777,38 +806,528 @@ function validateQuickReplyBody(body) {
   return { title, shortcut, message };
 }
 
-async function getQuickReplies(event) {
-  const owner = await authenticateOwner(event);
+async function getCustomerQuickReplies(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
   const params = event.queryStringParameters || {};
   const limit = params.limit === undefined ? 100 : Number(params.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
-  const nextKey = decodeOwnerCursor(params.cursor, owner.uid, "QUICK_REPLY#");
-  const page = await listDynamoOwnerItems(owner.uid, "QUICK_REPLY#", { limit, nextKey });
+  const pk = `WORKSPACE#${workspace.workspaceId}#QUICK_REPLIES`;
+  const nextKey = decodeWorkspaceCursor(params.cursor, pk, "QUICK_REPLY#");
+  const page = await workspaceChatStore.listQuickReplies(workspace.workspaceId, { limit, nextKey });
   return jsonResponse(event, 200, {
-    quickReplies: page.items.map(({ PK, SK, entityType, ...reply }) => reply),
+    quickReplies: page.items.map(({ PK, SK, entityType, workspaceId, ...reply }) => reply),
     nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
   });
 }
 
-async function saveQuickReply(event) {
-  const owner = await authenticateOwner(event);
-  const body = parseBody(event);
+async function saveCustomerQuickReply(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
   const valid = validateQuickReplyBody(body);
-  if (!valid || (body.id !== undefined && (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.id)))) {
+  if (!valid || Object.keys(body).some(key => !["id", "title", "shortcut", "message"].includes(key)) ||
+      (body.id !== undefined && (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.id)))) {
     return jsonResponse(event, 400, { error: "Valid title, shortcut, message and optional ID are required." });
   }
-  const item = await saveDynamoQuickReply(owner.uid, { ...valid, id: body.id });
+  const item = await workspaceChatStore.saveQuickReply(workspace.workspaceId, { ...valid, id: body.id });
   return jsonResponse(event, 200, { success: true, quickReply: { id: item.id, title: item.title, shortcut: item.shortcut, message: item.message, createdAt: item.createdAt, updatedAt: item.updatedAt } });
 }
 
-async function removeQuickReply(event) {
-  const owner = await authenticateOwner(event);
-  const body = parseBody(event);
-  if (!body || typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.id)) {
+async function removeCustomerQuickReply(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.id)) {
     return jsonResponse(event, 400, { error: "A valid Quick Reply ID is required." });
   }
-  await deleteDynamoQuickReply(owner.uid, body.id);
+  await workspaceChatStore.deleteQuickReply(workspace.workspaceId, body.id);
   return jsonResponse(event, 200, { success: true });
+}
+
+function decodeWorkspaceCursor(value, expectedPk, prefix) {
+  if (!value) return undefined;
+  if (typeof value !== "string" || value.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(value)) {
+    const error = new Error("Invalid pagination cursor.");
+    error.statusCode = 400;
+    throw error;
+  }
+  try {
+    const decoded = Buffer.from(value, "base64url").toString("utf8");
+    const key = JSON.parse(decoded);
+    if (Buffer.from(decoded, "utf8").toString("base64url") !== value ||
+        !key || key.PK !== expectedPk || typeof key.SK !== "string" ||
+        !key.SK.startsWith(prefix)) throw new Error("Invalid cursor key.");
+    return { PK: key.PK, SK: key.SK };
+  } catch {
+    const error = new Error("Invalid pagination cursor.");
+    error.statusCode = 400;
+    throw error;
+  }
+}
+
+async function getCustomerContacts(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const params = event.queryStringParameters || {};
+  const limit = params.limit === undefined ? 100 : Number(params.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
+  const pk = `WORKSPACE#${workspace.workspaceId}#CONTACTS`;
+  const nextKey = decodeWorkspaceCursor(params.cursor, pk, "CONTACT#");
+  const page = await workspaceChatStore.listContacts(workspace.workspaceId, { limit, nextKey });
+  return jsonResponse(event, 200, {
+    contacts: page.items.map(({ PK, SK, entityType, workspaceId, ...contact }) => contact),
+    nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
+  });
+}
+
+async function saveCustomerContact(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(key => !["phone", "name", "email", "notes", "source"].includes(key)) ||
+      typeof body.phone !== "string" || !/^\+?[1-9]\d{6,14}$/.test(body.phone) ||
+      typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100 ||
+      (body.email !== undefined && (typeof body.email !== "string" || body.email.length > 254 || (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)))) ||
+      (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 1000)) ||
+      (body.source !== undefined && !["local", "whatsapp"].includes(body.source))) {
+    return jsonResponse(event, 400, { error: "Valid contact name, phone, email, notes and source are required." });
+  }
+  const contact = await workspaceChatStore.upsertContact(workspace.workspaceId, body.phone, body.name.trim(), {
+    email: body.email || "", notes: body.notes || "", source: body.source || "local"
+  });
+  return jsonResponse(event, 200, { success: true, contact });
+}
+
+async function removeCustomerContact(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      typeof body.id !== "string" || !/^[1-9]\d{6,14}$/.test(body.id)) {
+    return jsonResponse(event, 400, { error: "A valid contact ID is required." });
+  }
+  await workspaceChatStore.deleteContact(workspace.workspaceId, body.id);
+  return jsonResponse(event, 200, { success: true });
+}
+
+async function updateCustomerMessageState(event) {
+  const customer = await authenticateCustomer(event), workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body; try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 3 ||
+      typeof body.chatId !== "string" || !/^\+?\d{6,20}$/.test(body.chatId) ||
+      typeof body.messageId !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(body.messageId) || typeof body.pinned !== "boolean")
+    return jsonResponse(event, 400, { error: "Valid chatId, messageId and pinned fields are required." });
+  const found = await workspaceChatStore.updateMessageState(workspace.workspaceId, normalizePhoneNumber(body.chatId), body.messageId, body.pinned);
+  return found ? jsonResponse(event, 200, { success: true }) : jsonResponse(event, 404, { error: "Message was not found." });
+}
+async function deleteCustomerMessages(event) {
+  const customer = await authenticateCustomer(event), workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body; try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 2 ||
+      typeof body.chatId !== "string" || !/^\+?\d{6,20}$/.test(body.chatId) || !Array.isArray(body.messageIds) ||
+      body.messageIds.length < 1 || body.messageIds.length > 50 || body.messageIds.some(id => typeof id !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(id)) ||
+      new Set(body.messageIds).size !== body.messageIds.length)
+    return jsonResponse(event, 400, { error: "Provide a valid chat ID and 1 to 50 unique message IDs." });
+  const result = await workspaceChatStore.deleteMessages(workspace.workspaceId, normalizePhoneNumber(body.chatId), body.messageIds);
+  for (const path of result.mediaPaths) { try { await deleteMessageMedia(path); } catch (error) { console.error("Customer message media cleanup failed:", error); } }
+  return jsonResponse(event, 200, { success: true, deletedMessageIds: result.deletedMessageIds });
+}
+async function deleteCustomerChats(event) {
+  const customer = await authenticateCustomer(event), workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body; try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      !Array.isArray(body.chatIds) || body.chatIds.length < 1 || body.chatIds.length > 50 ||
+      body.chatIds.some(id => typeof id !== "string" || !/^\+?\d{6,20}$/.test(id)) || new Set(body.chatIds).size !== body.chatIds.length)
+    return jsonResponse(event, 400, { error: "Provide 1 to 50 unique valid conversation IDs." });
+  const deletedChatIds = [], errors = [];
+  for (const rawId of body.chatIds) {
+    const chatId = normalizePhoneNumber(rawId);
+    try {
+      const result = await workspaceChatStore.deleteChat(workspace.workspaceId, chatId);
+      deletedChatIds.push(chatId);
+      for (const path of result.mediaPaths) { try { await deleteMessageMedia(path); } catch (error) { console.error("Customer chat media cleanup failed:", error); } }
+    } catch (error) { console.error("Customer chat deletion failed:", error); errors.push({ chatId, error: "Conversation could not be deleted." }); }
+  }
+  return jsonResponse(event, errors.length ? 207 : 200, { deletedChatIds, errors });
+}
+
+async function updateCustomerChatState(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  const fields = ["pinned", "archived", "markRead"];
+  const chatId = normalizePhoneNumber(body?.chatId);
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      typeof body.chatId !== "string" || !/^\+?\d{6,20}$/.test(body.chatId) || !chatId ||
+      Object.keys(body).some(key => !["chatId", ...fields].includes(key))) {
+    return jsonResponse(event, 400, { error: "Valid chatId and supported chat state fields are required." });
+  }
+  const updates = {};
+  for (const field of fields) {
+    if (Object.hasOwn(body, field)) {
+      if (typeof body[field] !== "boolean") return jsonResponse(event, 400, { error: `${field} must be a boolean.` });
+      if (field === "markRead") {
+        if (body.markRead) { updates.unreadCount = 0; updates.lastReadAt = new Date().toISOString(); }
+      } else updates[field] = body[field];
+    }
+  }
+  if (!Object.keys(updates).length) return jsonResponse(event, 400, { error: "At least one chat state update is required." });
+  try { await workspaceChatStore.updateChatState(workspace.workspaceId, chatId, updates); }
+  catch (error) {
+    if (error.name === "ConditionalCheckFailedException") return jsonResponse(event, 404, { error: "Conversation was not found." });
+    throw error;
+  }
+  return jsonResponse(event, 200, { success: true });
+}
+
+async function getCustomerChats(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const params = event.queryStringParameters || {};
+  const limit = params.limit === undefined ? 50 : Number(params.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
+  }
+  const indexPk = workspaceOwnerIndexKey(workspace.workspaceId, "000000000000").PK;
+  const nextKey = decodeWorkspaceCursor(params.cursor, indexPk, "CHAT#");
+  const page = await workspaceChatStore.listChats(workspace.workspaceId, { limit, nextKey });
+  return jsonResponse(event, 200, {
+    chats: page.items.map(({ PK, SK, entityType, ...chat }) => chat),
+    nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
+  });
+}
+
+async function getCustomerMessages(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const params = event.queryStringParameters || {};
+  const chatId = normalizePhoneNumber(params.chatId);
+  if (typeof params.chatId !== "string" || !/^\+?\d{6,20}$/.test(params.chatId) || !chatId) {
+    return jsonResponse(event, 400, { error: "A valid chatId is required." });
+  }
+  const limit = params.limit === undefined ? 50 : Number(params.limit);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
+  }
+  const chat = await workspaceChatStore.getChat(workspace.workspaceId, chatId);
+  if (!chat || chat.workspaceId !== workspace.workspaceId) {
+    return jsonResponse(event, 404, { error: "Conversation was not found." });
+  }
+  const key = workspaceChatKey(workspace.workspaceId, chatId);
+  const nextKey = decodeWorkspaceCursor(params.cursor, key.PK, "MESSAGE#");
+  const page = await workspaceChatStore.listMessages(workspace.workspaceId, chatId, { limit, nextKey });
+  return jsonResponse(event, 200, {
+    chatId,
+    messages: page.items,
+    nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
+  });
+}
+
+async function sendCustomerMessage(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+
+  let body;
+  try { body = parseBody(event); }
+  catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(key => !["phoneNumberId", "to", "chatId", "text", "clientMessageId"].includes(key)) ||
+      typeof body.phoneNumberId !== "string" || !/^[0-9]{5,32}$/.test(body.phoneNumberId) ||
+      typeof body.to !== "string" || !/^\+?[0-9]{6,20}$/.test(body.to) ||
+      (body.chatId !== undefined && body.chatId !== body.to) ||
+      typeof body.text !== "string" || !body.text.trim() || body.text.trim().length > 4096 ||
+      typeof body.clientMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.clientMessageId)) {
+    return jsonResponse(event, 400, { error: "Valid phoneNumberId, recipient, text and clientMessageId are required." });
+  }
+
+  if (!isSubscriptionEntitled(workspace.subscription)) {
+    return jsonResponse(event, 402, {
+      error: "Your free trial has ended. Choose a plan to continue sending WhatsApp messages.",
+      code: "SUBSCRIPTION_REQUIRED",
+      subscriptionStatus: getSubscriptionStatus(workspace.subscription)
+    });
+  }
+
+  const number = await getWhatsAppNumber(body.phoneNumberId);
+  if (!number || number.workspaceId !== workspace.workspaceId) {
+    return jsonResponse(event, 404, { error: "WhatsApp number is not connected to this workspace." });
+  }
+  const to = normalizePhoneNumber(body.to);
+  const messageText = body.text.trim();
+  const payloadHash = hashSendPayload({ workspaceId: workspace.workspaceId, phoneNumberId: body.phoneNumberId, to, text: messageText });
+  const claim = await workspaceChatStore.claimSendRequest(workspace.workspaceId, to, body.clientMessageId, payloadHash);
+  if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId: body.clientMessageId });
+  if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId: body.clientMessageId });
+
+  let credentials;
+  let result;
+  try {
+    credentials = await getWhatsAppCredentials(number);
+    result = await sendWhatsAppText(to, messageText, undefined, credentials);
+  } catch (error) {
+    if (error.definitive) await workspaceChatStore.markSendRequestFailed(claim.ref, error);
+    throw error;
+  }
+  const timestamp = new Date();
+  await workspaceChatStore.putMessage(workspace.workspaceId, to, {
+    messageId: result.messageId,
+    clientMessageId: body.clientMessageId,
+    direction: "outgoing",
+    type: "text",
+    text: messageText,
+    timestamp,
+    status: "sent",
+    sender: "business",
+    source: "customer_dashboard"
+  }, { createOnly: true });
+  await workspaceChatStore.putChat(workspace.workspaceId, to, {
+    customerPhone: to,
+    lastMessage: messageText,
+    lastMessageAt: timestamp.toISOString(),
+    lastMessageDirection: "outgoing"
+  });
+  await workspaceChatStore.upsertChatIndex(workspace.workspaceId, to, {
+    customerPhone: to,
+    lastMessage: messageText,
+    lastMessageAt: timestamp.toISOString(),
+    lastMessageDirection: "outgoing"
+  });
+  await workspaceChatStore.completeSendRequest(claim.ref, result.messageId);
+  return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId: body.clientMessageId });
+}
+
+
+
+async function sendCustomerTemplateMessage(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  const allowed = ["phoneNumberId", "to", "chatId", "templateName", "language", "components", "clientMessageId"];
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(key => !allowed.includes(key)) ||
+      typeof body.phoneNumberId !== "string" || !/^\d{5,32}$/.test(body.phoneNumberId) ||
+      typeof body.to !== "string" || !/^\+?\d{6,20}$/.test(body.to) ||
+      (body.chatId !== undefined && body.chatId !== body.to) ||
+      typeof body.templateName !== "string" || !/^[a-z0-9_]{1,512}$/.test(body.templateName) ||
+      typeof body.language !== "string" || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(body.language) ||
+      (body.components !== undefined && (!Array.isArray(body.components) || body.components.length > 10)) ||
+      typeof body.clientMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.clientMessageId)) {
+    return jsonResponse(event, 400, { error: "Valid WhatsApp number, recipient, approved template, language and clientMessageId are required." });
+  }
+  if (!isSubscriptionEntitled(workspace.subscription)) {
+    return jsonResponse(event, 402, {
+      error: "Your free trial has ended. Choose a plan to continue sending WhatsApp messages.",
+      code: "SUBSCRIPTION_REQUIRED",
+      subscriptionStatus: getSubscriptionStatus(workspace.subscription)
+    });
+  }
+  const number = await getWhatsAppNumber(body.phoneNumberId);
+  if (!number || number.workspaceId !== workspace.workspaceId || number.status !== "active") {
+    return jsonResponse(event, 404, { error: "WhatsApp number is not connected and active in this workspace." });
+  }
+  const to = normalizePhoneNumber(body.to);
+  const credentials = await getWhatsAppCredentials(number);
+  const templates = await listWhatsAppTemplates({ businessAccountId: number.businessAccountId, accessToken: credentials.accessToken });
+  const approved = templates.find(item => item.name === body.templateName && item.language === body.language && item.status === "APPROVED");
+  if (!approved) return jsonResponse(event, 409, { error: "This template is not approved for the selected language." });
+  const components = body.components || [];
+  if (components.some(component => !component || typeof component !== "object" || Array.isArray(component) ||
+      !["header", "body", "button"].includes(component.type) ||
+      !Array.isArray(component.parameters) || component.parameters.length > 20 ||
+      component.parameters.some(parameter => !parameter || typeof parameter !== "object" || Array.isArray(parameter) ||
+        !["text", "currency", "date_time", "image", "video", "document"].includes(parameter.type)))) {
+    return jsonResponse(event, 400, { error: "Template components contain unsupported parameter data." });
+  }
+  const payloadHash = hashSendPayload({ workspaceId: workspace.workspaceId, phoneNumberId: body.phoneNumberId, to, templateName: body.templateName, language: body.language, components });
+  const claim = await workspaceChatStore.claimSendRequest(workspace.workspaceId, to, body.clientMessageId, payloadHash);
+  if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId: body.clientMessageId });
+  if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId: body.clientMessageId });
+  let result;
+  try {
+    result = await sendWhatsAppTemplate(to, { name: body.templateName, language: body.language, components }, credentials);
+  } catch (error) {
+    if (error.definitive) await workspaceChatStore.markSendRequestFailed(claim.ref, error);
+    throw error;
+  }
+  const timestamp = new Date();
+  const summary = "Template: " + body.templateName;
+  await workspaceChatStore.putMessage(workspace.workspaceId, to, {
+    messageId: result.messageId, clientMessageId: body.clientMessageId, direction: "outgoing",
+    type: "template", text: summary, templateName: body.templateName, templateLanguage: body.language,
+    templateComponents: components, timestamp, status: "sent", sender: "business", source: "customer_dashboard"
+  }, { createOnly: true });
+  const chat = { customerPhone: to, lastMessage: summary, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" };
+  await workspaceChatStore.putChat(workspace.workspaceId, to, chat);
+  await workspaceChatStore.upsertChatIndex(workspace.workspaceId, to, chat);
+  await workspaceChatStore.completeSendRequest(claim.ref, result.messageId);
+  return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId: body.clientMessageId });
+}
+
+async function sendCustomerMediaMessage(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).some(key => !["phoneNumberId", "to", "chatId", "fileBase64", "mimeType", "filename", "type", "caption", "clientMessageId"].includes(key)) ||
+      typeof body.phoneNumberId !== "string" || !/^[0-9]{5,32}$/.test(body.phoneNumberId) ||
+      typeof body.to !== "string" || !/^\+?[0-9]{6,20}$/.test(body.to) ||
+      (body.chatId !== undefined && body.chatId !== body.to) ||
+      typeof body.fileBase64 !== "string" ||
+      typeof body.mimeType !== "string" ||
+      typeof body.clientMessageId !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.clientMessageId)) {
+    return jsonResponse(event, 400, { error: "Valid WhatsApp number, recipient, media and client message ID are required." });
+  }
+  if (!isSubscriptionEntitled(workspace.subscription)) {
+    return jsonResponse(event, 402, { error: "Your free trial has ended. Choose a plan to continue sending WhatsApp messages.", code: "SUBSCRIPTION_REQUIRED", subscriptionStatus: getSubscriptionStatus(workspace.subscription) });
+  }
+  const number = await getWhatsAppNumber(body.phoneNumberId);
+  if (!number || number.workspaceId !== workspace.workspaceId) {
+    return jsonResponse(event, 404, { error: "WhatsApp number is not connected to this workspace." });
+  }
+  const to = normalizePhoneNumber(body.to);
+  if (to !== normalizePhoneNumber(body.chatId || body.to)) return jsonResponse(event, 400, { error: "Recipient and chat ID must match." });
+  const maxEncodedLength = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4;
+  if (!body.fileBase64 || body.fileBase64.length > maxEncodedLength || !/^[A-Za-z0-9+/]+={0,2}$/.test(body.fileBase64)) {
+    return jsonResponse(event, 400, { error: "Media payload is invalid or exceeds 3 MB." });
+  }
+  const buffer = Buffer.from(body.fileBase64, "base64");
+  if (buffer.toString("base64") !== body.fileBase64) return jsonResponse(event, 400, { error: "Media payload is not valid base64." });
+  let mimeType;
+  try { mimeType = validateMedia(body.mimeType, buffer.length, MAX_UPLOAD_BYTES); }
+  catch (error) { return jsonResponse(event, 400, { error: error.message }); }
+  const type = mimeType.startsWith("image/") ? "image" : mimeType.startsWith("video/") ? "video" : mimeType.startsWith("audio/") ? "audio" : "document";
+  if (body.type !== type) return jsonResponse(event, 400, { error: "File type does not match the selected attachment type." });
+  const caption = String(body.caption || "").trim();
+  const filename = String(body.filename || "attachment").replace(/[\\/\\r\\n]/g, "_").slice(0, 180);
+  if (caption.length > 1024 || (type === "audio" && caption)) return jsonResponse(event, 400, { error: "Caption is invalid for this media type." });
+  const payloadHash = hashSendPayload({ workspaceId: workspace.workspaceId, phoneNumberId: body.phoneNumberId, to, type, caption, filename, mimeType, contentHash: crypto.createHash("sha256").update(buffer).digest("hex") });
+  const claim = await workspaceChatStore.claimSendRequest(workspace.workspaceId, to, body.clientMessageId, payloadHash);
+  if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId: body.clientMessageId });
+  if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId: body.clientMessageId });
+  let stored;
+  let sendStarted = false;
+  try {
+    const credentials = await getWhatsAppCredentials(number);
+    const uploaded = await uploadWhatsAppMedia(buffer, mimeType, filename, credentials);
+    stored = await saveMessageMedia(to, crypto.randomUUID(), buffer, mimeType, filename, workspace.workspaceId);
+    sendStarted = true;
+    const result = await sendWhatsAppMedia(to, type, uploaded.mediaId, caption, filename, undefined, credentials);
+    const timestamp = new Date();
+    const preview = caption || type[0].toUpperCase() + type.slice(1);
+    await workspaceChatStore.putMessage(workspace.workspaceId, to, {
+      messageId: result.messageId, clientMessageId: body.clientMessageId, direction: "outgoing", type, text: caption,
+      timestamp, status: "sent", sender: "business", source: "customer_dashboard",
+      mediaId: uploaded.mediaId, mediaStoragePath: stored.storagePath, mediaMimeType: stored.mimeType,
+      mediaSize: stored.size, mediaFilename: filename
+    }, { createOnly: true });
+    await workspaceChatStore.putChat(workspace.workspaceId, to, { customerPhone: to, lastMessage: preview, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
+    await workspaceChatStore.upsertChatIndex(workspace.workspaceId, to, { customerPhone: to, lastMessage: preview, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
+    await workspaceChatStore.completeSendRequest(claim.ref, result.messageId);
+    return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId: body.clientMessageId });
+  } catch (error) {
+    if (stored?.storagePath && (!sendStarted || error.definitive)) await deleteMessageMedia(stored.storagePath).catch(() => {});
+    await workspaceChatStore.markSendRequestFailed(claim.ref, error).catch(() => {});
+    throw error;
+  }
+}
+
+
+async function retrieveCustomerMessageMedia(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const params = event.queryStringParameters || {};
+  const chatId = normalizePhoneNumber(params.chatId);
+  const messageId = String(params.messageId || "");
+  if (!/^\\d{6,20}$/.test(chatId) || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) {
+    return jsonResponse(event, 400, { error: "Valid chatId and messageId are required." });
+  }
+  const message = await workspaceChatStore.getMessage(workspace.workspaceId, chatId, messageId);
+  const expectedPrefix = `workspaces/${workspace.workspaceId}/messages/${chatId}/`;
+  if (!message || typeof message.mediaStoragePath !== "string" || !message.mediaStoragePath.startsWith(expectedPrefix)) {
+    return jsonResponse(event, 404, { error: "Media is not available for this workspace message." });
+  }
+  const media = await getSignedMediaUrl(message.mediaStoragePath);
+  if (!media) return jsonResponse(event, 404, { error: "Stored media could not be found." });
+  return jsonResponse(event, 200, media);
+}
+
+async function getCustomerTemplates(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  const phoneNumberId = event.queryStringParameters?.phoneNumberId;
+  if (typeof phoneNumberId !== "string" || !/^\d{5,32}$/.test(phoneNumberId)) {
+    return jsonResponse(event, 400, { error: "A valid phoneNumberId query parameter is required." });
+  }
+  const number = await getWhatsAppNumber(phoneNumberId);
+  if (!number || number.workspaceId !== workspace.workspaceId) {
+    return jsonResponse(event, 404, { error: "WhatsApp number was not found in this workspace." });
+  }
+  if (!number.businessAccountId) {
+    return jsonResponse(event, 409, { error: "WhatsApp Business Account ID is not available for this number." });
+  }
+  const credentials = await getWhatsAppCredentials(number);
+  const templates = await listWhatsAppTemplates({
+    businessAccountId: number.businessAccountId,
+    accessToken: credentials.accessToken
+  });
+  return jsonResponse(event, 200, {
+    phoneNumberId,
+    businessAccountId: number.businessAccountId,
+    templates
+  });
+}
+
+async function getCustomerSubscription(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) {
+    return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  }
+  const subscription = workspace.subscription;
+  const status = getSubscriptionStatus(subscription);
+  const now = Date.now();
+  const trialEndsAt = subscription?.trialEndsAt || null;
+  const trialEndsAtMs = trialEndsAt ? Date.parse(trialEndsAt) : NaN;
+  const remainingMs = status === "trialing" && Number.isFinite(trialEndsAtMs)
+    ? Math.max(0, trialEndsAtMs - now)
+    : 0;
+  return jsonResponse(event, 200, {
+    workspaceId: workspace.workspaceId,
+    planId: subscription?.planId || null,
+    status,
+    trialStartedAt: subscription?.trialStartedAt || null,
+    trialEndsAt,
+    remainingSeconds: Math.ceil(remainingMs / 1000),
+    currentPeriodEndsAt: subscription?.currentPeriodEndsAt || null,
+    entitled: isSubscriptionEntitled(subscription)
+  });
 }
 
 async function getMyWorkspace(event) {
@@ -817,7 +1336,16 @@ async function getMyWorkspace(event) {
   if (!workspace) {
     return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
   }
-  return jsonResponse(event, 200, { workspace });
+  const subscriptionStatus = getSubscriptionStatus(workspace.subscription);
+  const whatsappNumbers = await listWhatsAppNumbersForWorkspace(workspace.workspaceId);
+  return jsonResponse(event, 200, {
+    workspace: { ...workspace, subscriptionStatus },
+    whatsappNumbers: whatsappNumbers.map(({ phoneNumberId, businessAccountId, status }) => ({
+      phoneNumberId,
+      ...(businessAccountId ? { businessAccountId } : {}),
+      status
+    }))
+  });
 }
 
 async function getConnectionStatus(event) {
@@ -1098,6 +1626,147 @@ exports.handler = async (event) => {
         error: error.statusCode
           ? error.message
           : "Media could not be retrieved."
+      });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/whatsapp/connect")) {
+    try { return await connectCustomerWhatsAppRoute(event); }
+    catch (error) {
+      console.error("Customer WhatsApp onboarding failed:", { message: error.message, statusCode: error.statusCode });
+      return jsonResponse(event, error.statusCode || 502, {
+        error: error.statusCode ? error.message : "WhatsApp account could not be connected."
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/media")) {
+    try { return await retrieveCustomerMessageMedia(event); }
+    catch (error) {
+      console.error("Retrieve customer media failed:", { message: error.message });
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer media could not be retrieved."
+      });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/send-template")) {
+    try { return await sendCustomerTemplateMessage(event); }
+    catch (error) {
+      console.error("Send customer template failed:", { message: error.message, statusCode: error.statusCode });
+      return jsonResponse(event, error.statusCode || 502, {
+        error: error.statusCode ? error.message : "WhatsApp template could not be sent.",
+        retryable: error.retryable ?? !error.definitive
+      });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/send-media")) {
+    try { return await sendCustomerMediaMessage(event); }
+    catch (error) {
+      console.error("Send customer media failed:", { message: error.message, statusCode: error.statusCode });
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer media could not be sent.",
+        retryable: error.retryable ?? !error.definitive
+      });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/send")) {
+    try { return await sendCustomerMessage(event); }
+    catch (error) {
+      console.error("Send customer message failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer message could not be sent.",
+        retryable: error.retryable ?? !error.definitive
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/contacts")) {
+    try { return await getCustomerContacts(event); }
+    catch (error) { console.error("Load customer contacts failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer contacts could not be loaded." }); }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/contacts")) {
+    try { return await saveCustomerContact(event); }
+    catch (error) { console.error("Save customer contact failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer contact could not be saved." }); }
+  }
+
+  if (method === "DELETE" && path.endsWith("/customer/contacts")) {
+    try { return await removeCustomerContact(event); }
+    catch (error) { console.error("Delete customer contact failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer contact could not be deleted." }); }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/quick-replies")) {
+    try { return await getCustomerQuickReplies(event); }
+    catch (error) { console.error("Load customer Quick Replies failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick Replies could not be loaded." }); }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/quick-replies")) {
+    try { return await saveCustomerQuickReply(event); }
+    catch (error) { console.error("Save customer Quick Reply failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick Reply could not be saved." }); }
+  }
+
+  if (method === "DELETE" && path.endsWith("/customer/quick-replies")) {
+    try { return await removeCustomerQuickReply(event); }
+    catch (error) { console.error("Delete customer Quick Reply failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick Reply could not be deleted." }); }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/message-state")) {
+    try { return await updateCustomerMessageState(event); }
+    catch (error) { console.error("Update customer message state failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Message could not be updated." }); }
+  }
+  if (method === "POST" && path.endsWith("/customer/delete-messages")) {
+    try { return await deleteCustomerMessages(event); }
+    catch (error) { console.error("Delete customer messages failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Messages could not be deleted." }); }
+  }
+  if (method === "POST" && path.endsWith("/customer/delete-chats")) {
+    try { return await deleteCustomerChats(event); }
+    catch (error) { console.error("Delete customer chats failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Conversations could not be deleted." }); }
+  }
+  if (method === "POST" && path.endsWith("/customer/chat-state")) {
+    try { return await updateCustomerChatState(event); }
+    catch (error) { console.error("Update customer chat state failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Conversation could not be updated." }); }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/chats")) {
+    try { return await getCustomerChats(event); }
+    catch (error) {
+      console.error("Load customer chats failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer conversations could not be loaded."
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/messages")) {
+    try { return await getCustomerMessages(event); }
+    catch (error) {
+      console.error("Load customer messages failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer messages could not be loaded."
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/templates")) {
+    try { return await getCustomerTemplates(event); }
+    catch (error) {
+      console.error("Load customer WhatsApp templates failed:", { message: error.message, statusCode: error.statusCode, metaCode: error.metaCode });
+      return jsonResponse(event, error.statusCode || 502, {
+        error: error.statusCode ? error.message : "WhatsApp templates could not be loaded."
+      });
+    }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/subscription")) {
+    try {
+      return await getCustomerSubscription(event);
+    } catch (error) {
+      console.error("Load customer subscription failed:", error);
+      return jsonResponse(event, error.statusCode || 500, {
+        error: error.statusCode ? error.message : "Customer subscription could not be loaded."
       });
     }
   }

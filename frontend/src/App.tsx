@@ -5,6 +5,8 @@ import { AuthProvider } from "./context/AuthContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
+import Signup from "./pages/Signup";
+import ConnectWhatsApp from "./pages/ConnectWhatsApp";
 
 export default function App() {
   useEffect(() => {
@@ -28,9 +30,11 @@ export default function App() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/signup" element={<Signup />} />
 
           <Route element={<ProtectedRoute />}>
             <Route path="/" element={<Dashboard />} />
+            <Route path="/connect-whatsapp" element={<ConnectWhatsApp />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/" replace />} />

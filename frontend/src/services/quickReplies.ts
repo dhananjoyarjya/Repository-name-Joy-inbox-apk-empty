@@ -5,7 +5,7 @@ const API_URL = import.meta.env.VITE_API_BASE_URL;
 const listeners = new Map<string, Set<(items: QuickReply[]) => void>>();
 function endpoint() {
   if (!API_URL) throw new Error("AWS API URL is not configured.");
-  return `${API_URL.replace(/\/$/, "")}/quick-replies`;
+  return `${API_URL.replace(/\/$/, "")}/customer/quick-replies`;
 }
 async function request(path: string, init: RequestInit = {}) {
   const response = await fetch(path, {

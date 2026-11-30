@@ -4,6 +4,7 @@ const {
   normalizePhoneNumberId,
   normalizeWorkspaceId,
   whatsappNumberKey,
+  workspaceWhatsAppIndexKey,
   buildWhatsAppNumberRecord
 } = require("../src/whatsapp-registry");
 
@@ -53,4 +54,16 @@ test("registry rejects invalid status and business account IDs", () => {
   assert.throws(() => buildWhatsAppNumberRecord({
     phoneNumberId, workspaceId, businessAccountId: "not-an-id"
   }), /business_account_id/);
+});
+
+
+test("workspace WhatsApp number index is partitioned by workspace", () => {
+  assert.deepEqual(workspaceWhatsAppIndexKey(workspaceId, phoneNumberId), {
+    PK: `WORKSPACE#${workspaceId}#WHATSAPP_NUMBERS`,
+    SK: `NUMBER#${phoneNumberId}`
+  });
+  assert.notEqual(
+    workspaceWhatsAppIndexKey(workspaceId, phoneNumberId).PK,
+    workspaceWhatsAppIndexKey("1123456789abcdef0123456789abcdef", phoneNumberId).PK
+  );
 });
