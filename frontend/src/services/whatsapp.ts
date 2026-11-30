@@ -11,6 +11,28 @@ export interface CustomerWhatsAppConnection {
   verifiedName: string | null;
 }
 
+export interface CustomerWhatsAppTemplate {
+  id: string;
+  name: string;
+  status: string;
+  category: string | null;
+  language: string | null;
+  components: Array<Record<string, unknown>>;
+}
+
+export async function getCustomerWhatsAppTemplates(phoneNumberId: string): Promise<CustomerWhatsAppTemplate[]> {
+  if (!API_URL) throw new Error("AWS API URL is not configured.");
+  if (!/^\\d{5,32}$/.test(phoneNumberId)) throw new Error("A valid WhatsApp phone number is required.");
+  const response = await fetch(
+    `${API_URL.replace(/\\/$/, "")}/customer/templates?phoneNumberId=${encodeURIComponent(phoneNumberId)}`,
+    { headers: { Authorization: `Bearer ${getAccessToken()}` } }
+  );
+  const result = await response.json().catch(() => ({})) as { templates?: CustomerWhatsAppTemplate[]; error?: string };
+  if (!response.ok) throw new Error(result.error || "WhatsApp templates could not be loaded.");
+  if (!Array.isArray(result.templates)) throw new Error("The server returned an invalid templates response.");
+  return result.templates;
+}
+
 export async function connectCustomerWhatsApp(input: {
   code: string;
   wabaId: string;
