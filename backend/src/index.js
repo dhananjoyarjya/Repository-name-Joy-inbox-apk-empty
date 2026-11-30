@@ -1,6 +1,6 @@
 
 const crypto = require("crypto");
-const { getFirebaseAdmin, getDb } = require("./firebase");
+const { getFirebaseAdmin } = require("./firebase");
 const {
   getHeader,
   jsonResponse,
@@ -27,11 +27,6 @@ const {
 } = require("./media");
 const { OWNER_UID } = require("./owner");
 const { listChats, listMessages, getChat, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById, getSetting, saveSetting, listNamedRecords, getNamedRecord, saveNamedRecord, deleteNamedRecord } = require("./awsRepository");
-const { resolveReplyContext, getReplyMessageFields } = require("./replies");
-const {
-  claimSendRequest,
-  markSendRequestFailed
-} = require("./sendRequests");
 const {
   getDeviceId,
   isValidFcmToken,
