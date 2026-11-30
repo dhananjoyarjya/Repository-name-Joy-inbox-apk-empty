@@ -33,7 +33,7 @@ export interface ChatMessage {
   mediaDownloadError?: string | null;
   status?: "received" | "sending" | "sent" | "delivered" | "read" | "failed" | "unknown";
   clientMessageId?: string;
-  source?: "manual" | "quick_reply" | "whatsapp" | "webhook";
+  source?: "manual" | "quick_reply" | "whatsapp" | "webhook" | "template" | "automation";
   sender?: string;
   pinned?: boolean;
   replyToMessageId?: string;
