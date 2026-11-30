@@ -1,98 +1,55 @@
-const {
-  getRecord,
-  putRecord,
-  createRecordIfAbsent,
-  updateRecord,
-  queryPartition,
-  deleteRecord
-} = require("./awsStorage");
+const { getRecord, putRecord, createRecordIfAbsent, updateRecord, queryPartition, deleteRecord } = require("./awsStorage");
 
 function ownerPartition(ownerId) {
-  if (typeof ownerId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(ownerId)) {
-    throw new TypeError("A valid authenticated owner ID is required.");
-  }
-  return \`OWNER#\${ownerId}\`;
+  if (typeof ownerId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(ownerId)) throw new TypeError("A valid authenticated owner ID is required.");
+  return "OWNER#" + ownerId;
 }
 
 function normalizeChatId(chatId) {
-  if (typeof chatId !== "string" || !/^\+?\d{6,20}$/.test(chatId)) {
-    throw new TypeError("A valid chat ID is required.");
-  }
-  return chatId.replace(/^\+/, "");
+  if (typeof chatId !== "string" || !/^\\+?\\d{6,20}$/.test(chatId)) throw new TypeError("A valid chat ID is required.");
+  return chatId.replace(/^\\+/, "");
 }
 
-function chatSortKey(chatId) {
-  return \`CHAT#\${normalizeChatId(chatId)}\`;
-}
+function chatSortKey(chatId) { return "CHAT#" + normalizeChatId(chatId); }
 
 function messageSortKey(chatId, timestamp, messageId) {
   const normalizedChatId = normalizeChatId(chatId);
-  if (typeof messageId !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) {
-    throw new TypeError("A valid message ID is required.");
-  }
+  if (typeof messageId !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) throw new TypeError("A valid message ID is required.");
   const time = timestamp instanceof Date ? timestamp : new Date(timestamp || Date.now());
   if (Number.isNaN(time.getTime())) throw new TypeError("A valid message timestamp is required.");
-  return \`MESSAGE#\${normalizedChatId}#\${time.toISOString()}#\${messageId}\`;
+  return "MESSAGE#" + normalizedChatId + "#" + time.toISOString() + "#" + messageId;
 }
 
 function sendRequestSortKey(chatId, clientMessageId) {
   const normalizedChatId = normalizeChatId(chatId);
-  if (typeof clientMessageId !== "string" || !/^[0-9a-f-]{36}$/i.test(clientMessageId)) {
-    throw new TypeError("A valid client message ID is required.");
-  }
-  return \`SEND#\${normalizedChatId}#\${clientMessageId}\`;
+  if (typeof clientMessageId !== "string" || !/^[0-9a-f-]{36}$/i.test(clientMessageId)) throw new TypeError("A valid client message ID is required.");
+  return "SEND#" + normalizedChatId + "#" + clientMessageId;
 }
 
 async function listChats(ownerId, options = {}) {
-  return queryPartition(ownerPartition(ownerId), {
-    sortKeyPrefix: "CHAT#",
-    limit: options.limit || 50,
-    ascending: false,
-    exclusiveStartKey: options.exclusiveStartKey
-  });
+  return queryPartition(ownerPartition(ownerId), { sortKeyPrefix: "CHAT#", limit: options.limit || 50, ascending: false, exclusiveStartKey: options.exclusiveStartKey });
 }
 
-async function getChat(ownerId, chatId) {
-  return getRecord(ownerPartition(ownerId), chatSortKey(chatId));
-}
+async function getChat(ownerId, chatId) { return getRecord(ownerPartition(ownerId), chatSortKey(chatId)); }
 
 async function saveChat(ownerId, chatId, fields) {
-  if (!fields || typeof fields !== "object" || Array.isArray(fields)) {
-    throw new TypeError("Chat fields are required.");
-  }
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new TypeError("Chat fields are required.");
   const existing = await getChat(ownerId, chatId);
-  const item = {
-    ...(existing || {}),
-    ...fields,
-    PK: ownerPartition(ownerId),
-    SK: chatSortKey(chatId),
-    entityType: "CHAT",
-    chatId: normalizeChatId(chatId)
-  };
+  const item = { ...(existing || {}), ...fields, PK: ownerPartition(ownerId), SK: chatSortKey(chatId), entityType: "CHAT", chatId: normalizeChatId(chatId) };
   await putRecord(item);
   return item;
 }
 
 async function listMessages(ownerId, chatId, options = {}) {
   const normalizedChatId = normalizeChatId(chatId);
-  return queryPartition(ownerPartition(ownerId), {
-    sortKeyPrefix: \`MESSAGE#\${normalizedChatId}#\`,
-    limit: options.limit || 50,
-    ascending: options.ascending === true,
-    exclusiveStartKey: options.exclusiveStartKey
-  });
+  return queryPartition(ownerPartition(ownerId), { sortKeyPrefix: "MESSAGE#" + normalizedChatId + "#", limit: options.limit || 50, ascending: options.ascending === true, exclusiveStartKey: options.exclusiveStartKey });
 }
 
 async function findMessage(ownerId, chatId, messageId) {
-  const normalizedChatId = normalizeChatId(chatId);
+  const prefix = "MESSAGE#" + normalizeChatId(chatId) + "#";
   let cursor;
   do {
-    const page = await queryPartition(ownerPartition(ownerId), {
-      sortKeyPrefix: \`MESSAGE#\${normalizedChatId}#\`,
-      limit: 100,
-      ascending: false,
-      exclusiveStartKey: cursor
-    });
+    const page = await queryPartition(ownerPartition(ownerId), { sortKeyPrefix: prefix, limit: 100, ascending: false, exclusiveStartKey: cursor });
     const found = page.items.find((item) => item.messageId === messageId || item.id === messageId);
     if (found) return found;
     cursor = page.lastEvaluatedKey;
@@ -101,22 +58,10 @@ async function findMessage(ownerId, chatId, messageId) {
 }
 
 async function saveMessage(ownerId, chatId, message) {
-  if (!message || typeof message !== "object" || Array.isArray(message)) {
-    throw new TypeError("A message object is required.");
-  }
+  if (!message || typeof message !== "object" || Array.isArray(message)) throw new TypeError("A message object is required.");
   const messageId = message.messageId || message.id;
-  const timestamp = message.timestamp instanceof Date
-    ? message.timestamp
-    : new Date(message.timestamp || Date.now());
-  const item = {
-    ...message,
-    PK: ownerPartition(ownerId),
-    SK: messageSortKey(chatId, timestamp, messageId),
-    entityType: "MESSAGE",
-    chatId: normalizeChatId(chatId),
-    messageId,
-    timestamp: timestamp.toISOString()
-  };
+  const timestamp = message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp || Date.now());
+  const item = { ...message, PK: ownerPartition(ownerId), SK: messageSortKey(chatId, timestamp, messageId), entityType: "MESSAGE", chatId: normalizeChatId(chatId), messageId, timestamp: timestamp.toISOString() };
   await putRecord(item);
   return item;
 }
@@ -125,28 +70,14 @@ async function claimSendRequest(ownerId, chatId, clientMessageId, payloadHash) {
   const PK = ownerPartition(ownerId);
   const SK = sendRequestSortKey(chatId, clientMessageId);
   const now = new Date().toISOString();
-  const created = await createRecordIfAbsent({
-    PK, SK, entityType: "SEND_REQUEST", chatId: normalizeChatId(chatId),
-    clientMessageId, payloadHash, status: "processing", attempts: 1, createdAt: now
-  });
-  if (created) return { state: "claimed", PK, SK };
+  const created = await createRecordIfAbsent({ PK, SK, entityType: "SEND_REQUEST", chatId: normalizeChatId(chatId), clientMessageId, payloadHash, status: "processing", attempts: 1, createdAt: now });
+  if (created) return { state: "claimed" };
   const existing = await getRecord(PK, SK);
-  if (!existing || existing.payloadHash !== payloadHash) {
-    const error = new Error("This send ID was already used for a different message.");
-    error.statusCode = 409;
-    error.retryable = false;
-    throw error;
-  }
-  if (existing.status === "completed") {
-    return { state: "completed", messageId: existing.messageId, PK, SK };
-  }
-  if (existing.status !== "failed") return { state: "pending", PK, SK };
-  await updateRecord(PK, SK, {
-    status: "processing",
-    attempts: Number(existing.attempts || 0) + 1,
-    error: null
-  });
-  return { state: "claimed", PK, SK };
+  if (!existing || existing.payloadHash !== payloadHash) { const error = new Error("This send ID was already used for a different message."); error.statusCode = 409; error.retryable = false; throw error; }
+  if (existing.status === "completed") return { state: "completed", messageId: existing.messageId };
+  if (existing.status !== "failed") return { state: "pending" };
+  await updateRecord(PK, SK, { status: "processing", attempts: Number(existing.attempts || 0) + 1, error: null });
+  return { state: "claimed" };
 }
 
 async function updateSendRequest(ownerId, chatId, clientMessageId, fields) {
@@ -159,24 +90,10 @@ async function removeChat(ownerId, chatId) {
   if (chat) await deleteRecord(partition, chatSortKey(chatId));
   let cursor;
   do {
-    const messages = await queryPartition(partition, {
-      sortKeyPrefix: \`MESSAGE#\${normalizeChatId(chatId)}#\`,
-      limit: 100,
-      exclusiveStartKey: cursor
-    });
-    for (const item of messages.items) await deleteRecord(partition, item.SK);
-    cursor = messages.lastEvaluatedKey;
+    const page = await queryPartition(partition, { sortKeyPrefix: "MESSAGE#" + normalizeChatId(chatId) + "#", limit: 100, exclusiveStartKey: cursor });
+    for (const item of page.items) await deleteRecord(partition, item.SK);
+    cursor = page.lastEvaluatedKey;
   } while (cursor);
 }
 
-module.exports = {
-  listChats,
-  getChat,
-  saveChat,
-  listMessages,
-  findMessage,
-  saveMessage,
-  claimSendRequest,
-  updateSendRequest,
-  removeChat
-};
+module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, claimSendRequest, updateSendRequest, removeChat };
