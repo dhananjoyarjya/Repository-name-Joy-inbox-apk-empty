@@ -96,29 +96,41 @@ async function revokeFreeAccess(admin, tenantId, reason = "") {
   });
 }
 
-async function listCustomers(owner, { search = "", cursor, limit = 100 } = {}) {
+async function listCustomers(owner, { search, query, cursor, limit = 100 } = {}) {
   if (!owner?.isPlatformOwner) {
     const error = new Error("Only the platform owner can list customers.");
     error.statusCode = 403;
     throw error;
   }
-  if (typeof search !== "string" || search.length > 128) {
+  const searchTerm = search === undefined ? query ?? "" : search;
+  if (typeof searchTerm !== "string" || searchTerm.length > 128) {
     throw Object.assign(new Error("Customer search must be 128 characters or fewer."), { statusCode: 400 });
   }
-  const page = await scanRecords(
-    "entityType = :workspace",
-    { "#entityType": "entityType" },
-    { ":workspace": "WORKSPACE" },
-    Math.min(Math.max(Number(limit) || 100, 1), 100),
-    cursor
-  );
-  const query = search.trim().toLocaleLowerCase();
-  const customers = page.items.map((item) => {
-    const { PK, SK, ...customer } = item;
-    return customer;
-  }).filter((customer) => !query || [customer.tenantId, customer.name, customer.ownerEmail]
-    .some((value) => String(value || "").toLocaleLowerCase().includes(query)));
-  return { items: customers, lastEvaluatedKey: page.lastEvaluatedKey };
+  const pageSize = Math.min(Math.max(Number(limit) || 100, 1), 100);
+  const normalizedSearch = searchTerm.trim().toLocaleLowerCase();
+  const customers = [];
+  let nextCursor = cursor;
+  do {
+    const page = await scanRecords(
+      "entityType = :workspace",
+      { "#entityType": "entityType" },
+      { ":workspace": "WORKSPACE" },
+      pageSize,
+      nextCursor
+    );
+    const matches = page.items.map((item) => ({
+      tenantId: item.tenantId,
+      name: item.name,
+      ownerEmail: item.ownerEmail,
+      status: item.status,
+      createdAt: item.createdAt,
+      onboardingStatus: item.onboardingStatus
+    })).filter((customer) => !normalizedSearch || [customer.tenantId, customer.name, customer.ownerEmail]
+      .some((value) => String(value || "").toLocaleLowerCase().includes(normalizedSearch)));
+    customers.push(...matches.slice(0, pageSize - customers.length));
+    nextCursor = page.lastEvaluatedKey;
+  } while (normalizedSearch && customers.length < pageSize && nextCursor);
+  return { items: customers, lastEvaluatedKey: nextCursor };
 }
 
 module.exports = {

@@ -23,6 +23,14 @@ repositoryMock.exports = {
     records.set(recordKey(ownerId, kind, id), record);
     writes.push({ ownerId, kind, id, record });
     return record;
+  },
+  createNamedRecordIfAbsent: async (ownerId, kind, id, fields) => {
+    const key = recordKey(ownerId, kind, id);
+    if (records.has(key)) return false;
+    const record = { ...fields, id };
+    records.set(key, record);
+    writes.push({ ownerId, kind, id, record });
+    return true;
   }
 };
 require.cache[repositoryFilename] = repositoryMock;
@@ -114,7 +122,11 @@ test("Razorpay webhook processing stores tenant subscription and payment once", 
   records.clear();
   writes.length = 0;
   process.env.RAZORPAY_WEBHOOK_SECRET = "webhook-test-secret";
-  records.set(recordKey("tenant-c", "SUBSCRIPTION", "current"), { planId: "pro", status: "pending" });
+  records.set(recordKey("tenant-c", "SUBSCRIPTION", "current"), {
+    planId: "pro",
+    status: "pending",
+    razorpaySubscriptionId: "sub_webhook_1"
+  });
   const payload = {
     id: "evt_provider_1",
     event: "subscription.charged",

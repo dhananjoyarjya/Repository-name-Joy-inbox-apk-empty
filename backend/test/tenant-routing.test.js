@@ -58,6 +58,6 @@ test("customer media reads reject legacy and cross-tenant S3 keys", async () => 
   );
   await assert.rejects(
     () => getSignedMediaUrl("messages/7550164525/message-1", "tenant-a"),
-    /Legacy media/
+    /legacy media/i
   );
 });

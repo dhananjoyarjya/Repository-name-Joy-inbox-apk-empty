@@ -163,15 +163,21 @@ async function downloadWhatsAppMedia(mediaId, tenantId, chatId, messageId, filen
   };
 }
 
-async function deleteMessageMedia(storagePath) {
-  if (typeof storagePath !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) return;
+async function deleteMessageMedia(storagePath, tenantId) {
+  if (typeof storagePath !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) throw new Error("Media reference is invalid.");
+  if (/^messages\//.test(storagePath) && !isLegacyOwnerWorkspace(tenantId)) {
+    throw new Error("Access to legacy media is restricted to the owner workspace.");
+  }
+  if (/^tenants\//.test(storagePath) && typeof tenantId === "string" && !storagePath.startsWith("tenants/" + tenantId + "/")) {
+    throw new Error("You are not authorized to delete this media.");
+  }
   await deleteMediaObject(storagePath);
 }
 
 async function getSignedMediaUrl(storagePath, tenantId, allowLegacyPath = false) {
   if (typeof storagePath !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) throw new Error("Media reference is invalid.");
   if (/^messages\//.test(storagePath) && !allowLegacyPath) {
-    throw new Error("Legacy media is available only in the migrated owner workspace.");
+    throw new Error("Access to legacy media is restricted to the owner workspace.");
   }
   if (typeof tenantId === "string" && /^tenants\//.test(storagePath) && !storagePath.startsWith("tenants/" + tenantId + "/")) {
     throw new Error("You are not authorized to access this media.");

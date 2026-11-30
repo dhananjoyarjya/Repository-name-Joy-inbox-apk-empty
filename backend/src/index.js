@@ -481,7 +481,7 @@ async function deleteMessages(event) {
     const deleted = await deleteMessageById(ownerId, body.chatId, messageId);
     if (!deleted) return jsonResponse(event, 404, { error: "One or more selected messages were not found in this conversation." });
     if (typeof deleted.mediaStoragePath === "string") {
-      try { await deleteMessageMedia(deleted.mediaStoragePath); }
+      try { await deleteMessageMedia(deleted.mediaStoragePath, ownerId); }
       catch (error) { console.error("Deleted message media cleanup failed:", error); }
     }
     deletedMessageIds.push(messageId);
@@ -506,7 +506,7 @@ async function deleteChats(event) {
         const page = await listMessages(ownerId, chatId, { limit: 100, exclusiveStartKey: cursor });
         for (const item of page.items) {
           if (typeof item.mediaStoragePath === "string") {
-            try { await deleteMessageMedia(item.mediaStoragePath); }
+            try { await deleteMessageMedia(item.mediaStoragePath, ownerId); }
             catch (cleanupError) { console.error("Chat media cleanup failed:", cleanupError); }
           }
         }
@@ -577,7 +577,7 @@ async function sendMediaMessage(event) {
     whatsappSendStarted = true;
     result = await sendWhatsAppMedia(to, type, uploaded.mediaId, caption, filename, replyContext?.contextMessageId, credentials);
   } catch (error) {
-    if (stored?.storagePath && (!whatsappSendStarted || error.definitive)) await deleteMessageMedia(stored.storagePath).catch((cleanupError) => console.error("Failed to remove unsent S3 media object:", cleanupError));
+    if (stored?.storagePath && (!whatsappSendStarted || error.definitive)) await deleteMessageMedia(stored.storagePath, ownerId).catch((cleanupError) => console.error("Failed to remove unsent S3 media object:", cleanupError));
     if (!whatsappSendStarted) { error.definitive = true; error.retryable = false; }
     if (quotaReservation && (!whatsappSendStarted || error?.definitive)) await quotaReservation.release().catch((releaseError) => console.error("Media quota refund failed:", releaseError));
     if (error?.definitive) await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Media could not be sent.").slice(0, 300) });
@@ -1031,9 +1031,9 @@ async function listAdminCustomersApi(event) {
   if (!owner.isPlatformOwner) throw Object.assign(new Error("Only the platform owner can list customers."), { statusCode: 403 });
   const params = event.queryStringParameters || {};
   const page = await listCustomers(owner, {
-    search: String(params.search || ""),
+    search: String(params.search || params.q || ""),
     cursor: decodePageCursor(params.cursor),
-    limit: 100
+    limit: Number(params.limit || 100)
   });
   const enriched = await Promise.all(page.items.map(async (customer) => {
     const tenantId = customer.tenantId;

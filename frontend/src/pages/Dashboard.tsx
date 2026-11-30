@@ -84,7 +84,6 @@ import AnalyticsPanel from "../components/AnalyticsPanel";
 import AutomationPanel from "../components/AutomationPanel";
 import TeamPanel from "../components/TeamPanel";
 import AdminCustomersPanel from "../components/AdminCustomersPanel";
-import WhatsAppConnectionPanel from "../components/WhatsAppConnectionPanel";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
 
 
@@ -2009,8 +2008,6 @@ export default function Dashboard() {
                   </>
                 )}
                 {!connectionStatus && !connectionError && <p className="helper-text">Run a live backend check to view the WhatsApp API, DynamoDB, and media-storage configuration status.</p>}
-                <p className="settings-section-title">WhatsApp account</p>
-                <WhatsAppConnectionPanel />
                 <p className="settings-section-title">Greeting message</p>
                 {greetingLoading ? (
                   <div className="center-state"><Loader2 className="spin" size={18} />Loading greeting settings…</div>
