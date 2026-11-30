@@ -4,7 +4,7 @@ const { verifyMetaSignature, getRawBody } = require("./security");
 const { normalizePhoneNumber, sendWhatsAppText } = require("./whatsapp");
 const { downloadWhatsAppMedia } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { getChat, findMessage, saveChat, saveMessageIfAbsent, getDeletedChat, updateMessageById } = require("./awsRepository");
+const { getChat, findMessage, saveChat, saveMessageIfAbsent, getDeletedChat, updateMessageById, getSetting } = require("./awsRepository");
 const { sendIncomingTextNotification } = require("./push");
 
 function getVerifyToken() {
@@ -134,8 +134,7 @@ async function saveIncomingMessage(message, contactName) {
 }
 
 async function maybeSendGreeting(phone, inboundMessage) {
-  const settingsSnapshot = await getDb().collection("users").doc(OWNER_UID).collection("settings").doc("greeting").get();
-  const settings = settingsSnapshot.exists ? settingsSnapshot.data() : {};
+  const settings = await getSetting(OWNER_UID, "greeting");
   const greetingText = String(settings.text || "").trim();
   if (!settings.enabled || !greetingText || greetingText.length > 1024) return;
 
