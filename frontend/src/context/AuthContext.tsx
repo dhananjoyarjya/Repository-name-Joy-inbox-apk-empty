@@ -6,11 +6,11 @@ import {
   type ReactNode,
 } from "react";
 
-import type { User } from "firebase/auth";
-import { onAuthStateChanged, signOut } from "firebase/auth";
-import { auth } from "../firebase/config";
-
-const OWNER_UID = "Vy49nGnw74gR5SFHmjN0DOQ2QFE3";
+import {
+  initializeAuth,
+  observeAuth,
+  type User,
+} from "../services/auth";
 
 interface AuthContextType {
   user: User | null;
@@ -24,18 +24,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-      if (currentUser && currentUser.uid !== OWNER_UID) {
-        await signOut(auth);
-        setUser(null);
-      } else {
-        setUser(currentUser);
-      }
-
-      setLoading(false);
+    let active = true;
+    const unsubscribe = observeAuth((currentUser) => {
+      if (active) setUser(currentUser);
     });
-
-    return unsubscribe;
+    void initializeAuth()
+      .then((currentUser) => { if (active) setUser(currentUser); })
+      .catch((error) => {
+        console.error("Cognito session initialization failed:", error);
+        if (active) setUser(null);
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   return (
@@ -47,10 +50,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
 export function useAuth() {
   const context = useContext(AuthContext);
-
-  if (!context) {
-    throw new Error("useAuth must be used inside AuthProvider");
-  }
-
+  if (!context) throw new Error("useAuth must be used inside AuthProvider");
   return context;
 }
