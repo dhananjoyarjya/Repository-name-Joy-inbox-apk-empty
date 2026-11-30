@@ -26,7 +26,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest } = require("./awsRepository");
+const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted } = require("./awsRepository");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -497,60 +497,26 @@ async function deleteMessages(event) {
 }
 
 async function deleteChats(event) {
-  await authenticateOwner(event);
-
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid || owner.sub;
   const body = parseBody(event);
-  if (
-    !body ||
-    typeof body !== "object" ||
-    Array.isArray(body) ||
-    Object.keys(body).length !== 1 ||
-    !Array.isArray(body.chatIds) ||
-    body.chatIds.length < 1 ||
-    body.chatIds.length > 50 ||
-    body.chatIds.some((chatId) => typeof chatId !== "string" || !/^\d{6,20}$/.test(chatId)) ||
-    new Set(body.chatIds).size !== body.chatIds.length
-  ) {
-    return jsonResponse(event, 400, {
-      error: "Provide 1 to 50 unique valid chat IDs."
-    });
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !Array.isArray(body.chatIds) || body.chatIds.length < 1 || body.chatIds.length > 50 || body.chatIds.some((chatId) => typeof chatId !== "string" || !/^\\d{6,20}$/.test(chatId)) || new Set(body.chatIds).size !== body.chatIds.length) {
+    return jsonResponse(event, 400, { error: "Provide 1 to 50 unique valid chat IDs." });
   }
-
-  const db = getDb();
   const deletedChatIds = [];
   const errors = [];
-
   for (const chatId of body.chatIds) {
     try {
-      const deletionRef = db.collection("deletedChats").doc(chatId);
-      await deletionRef.set({
-        deletedAt: new Date(),
-        deletedBy: OWNER_UID,
-        deleting: true
-      });
-
-      const chatRef = db.collection("chats").doc(chatId);
-      await Promise.all([
-        db.recursiveDelete(chatRef.collection("messages")),
-        db.recursiveDelete(chatRef.collection("sendRequests"))
-      ]);
-      await chatRef.delete();
-      await deletionRef.set({
-        deletedAt: new Date(),
-        deletedBy: OWNER_UID,
-        deleting: false
-      });
+      await markChatDeleted(ownerId, chatId, { deletedAt: new Date().toISOString(), deleting: true });
+      await removeChat(ownerId, chatId);
+      await markChatDeleted(ownerId, chatId, { deletedAt: new Date().toISOString(), deleting: false });
       deletedChatIds.push(chatId);
     } catch (error) {
-      console.error(`Chat deletion failed for ${chatId}:`, error);
+      console.error("DynamoDB chat deletion failed for " + chatId + ":", error);
       errors.push({ chatId, error: "Conversation could not be deleted." });
     }
   }
-
-  return jsonResponse(event, errors.length ? 207 : 200, {
-    deletedChatIds,
-    errors
-  });
+  return jsonResponse(event, errors.length ? 207 : 200, { deletedChatIds, errors });
 }
 
 async function sendMediaMessage(event) {
