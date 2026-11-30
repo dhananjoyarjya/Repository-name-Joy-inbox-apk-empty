@@ -187,7 +187,10 @@ export function getCurrentCognitoUser(): CognitoUser | null {
   const session = readSession();
   if (!session) return null;
   let claims: TokenClaims;
-  try { claims = validateIdToken(session.idToken); } catch { return null; }
+  try {
+    claims = decodeClaims(session.idToken);
+    if (claims.aud !== COGNITO_CLIENT_ID || claims.sub !== OWNER_SUB) return null;
+  } catch { return null; }
   return {
     uid: claims.sub,
     email: claims.email || null,
