@@ -83,13 +83,13 @@ function validateMediaContent(mimeType, buffer) {
   }
 }
 
-async function saveMessageMedia(chatId, messageId, buffer, mimeType, filename) {
-  const safeChatId = safeObjectId(chatId);
+async function saveMessageMedia(tenantId, chatId, messageId, buffer, mimeType, filename) {
+  if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(tenantId)) throw new Error("A valid tenant ID is required for media storage.");\n  const safeChatId = safeObjectId(chatId);
   const safeMessageId = safeObjectId(messageId);
   if (!safeChatId || !safeMessageId) throw new Error("A valid chat and message ID are required for media storage.");
   const normalizedType = validateMedia(mimeType, buffer.length, MAX_INCOMING_BYTES);
   validateMediaContent(normalizedType, buffer);
-  const storagePath = "messages/" + safeChatId + "/" + safeMessageId;
+  const storagePath = "tenants/" + tenantId + "/messages/" + safeChatId + "/" + safeMessageId;
   const stored = await putMediaObject({ key: storagePath, buffer, contentType: normalizedType, filename });
   return stored;
 }
@@ -157,12 +157,12 @@ async function downloadWhatsAppMedia(mediaId, chatId, messageId, filename) {
 }
 
 async function deleteMessageMedia(storagePath) {
-  if (typeof storagePath !== "string" || !/^messages\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) return;
+  if (typeof storagePath !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) return;
   await deleteMediaObject(storagePath);
 }
 
 async function getSignedMediaUrl(storagePath) {
-  if (typeof storagePath !== "string" || !/^messages\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) throw new Error("Media reference is invalid.");
+  if (typeof storagePath !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) throw new Error("Media reference is invalid.");
   const signed = await createMessageMediaDownloadUrl(storagePath);
   return { url: signed.downloadUrl, expiresAt: Date.now() + signed.expiresIn * 1000 };
 }
