@@ -26,7 +26,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { listChats, listMessages } = require("./awsRepository");
+const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest } = require("./awsRepository");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -215,8 +215,8 @@ async function removeFcmToken(event) {
 }
 
 async function sendMessage(event) {
-  await authenticateOwner(event);
-
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid || owner.sub;
   const body = parseBody(event);
 
   const to = normalizePhoneNumber(body.to);
@@ -224,25 +224,36 @@ async function sendMessage(event) {
   const chatId = normalizePhoneNumber(body.chatId || to);
 
   if (!to || !messageText || !chatId || to !== chatId) {
-    return jsonResponse(event, 400, {
-      error: "Valid to, chatId and text are required."
-    });
+    return jsonResponse(event, 400, { error: "Valid to, chatId and text are required." });
   }
-
   if (messageText.length > 4096) {
-    return jsonResponse(event, 400, {
-      error: "Message is too long."
-    });
-  }
-  const clientMessageId = getClientMessageId(body.clientMessageId);
-  const db = getDb();
-  const replyLookupStartedAt = Date.now();
-  const replyContext = await resolveReplyContext(db, chatId, body);
-  if (body.replyToMessageId || body.contextMessageId) {
-    logLatency("firestore_reply_lookup_ms", replyLookupStartedAt);
+    return jsonResponse(event, 400, { error: "Message is too long." });
   }
 
-  const chatRef = db.collection("chats").doc(chatId);
+  const clientMessageId = getClientMessageId(body.clientMessageId);
+  let replyContext = null;
+  if (body.replyToMessageId || body.contextMessageId) {
+    const requestedId = body.replyToMessageId || body.contextMessageId;
+    if (
+      typeof requestedId !== "string" ||
+      !/^[A-Za-z0-9._:-]{1,256}$/.test(requestedId) ||
+      (body.replyToMessageId && body.contextMessageId && body.replyToMessageId !== body.contextMessageId)
+    ) {
+      return jsonResponse(event, 400, { error: "A valid reply message ID is required." });
+    }
+    const original = await findMessage(ownerId, chatId, requestedId);
+    if (!original) {
+      return jsonResponse(event, 404, { error: "The message being replied to was not found." });
+    }
+    replyContext = {
+      messageDocumentId: original.messageId || original.id,
+      contextMessageId: original.messageId || original.id,
+      text: String(original.text || ""),
+      sender: original.direction === "outgoing" ? "You" : String(original.sender || chatId),
+      type: String(original.type || "unknown")
+    };
+  }
+
   const payloadHash = hashSendPayload({
     to,
     text: messageText,
@@ -250,74 +261,59 @@ async function sendMessage(event) {
     contextMessageId: replyContext?.contextMessageId || null
   });
   const claimStartedAt = Date.now();
-  const claim = await claimSendRequest(db, chatId, clientMessageId, payloadHash);
-  logLatency("firestore_send_claim_ms", claimStartedAt);
+  const claim = await claimAwsSendRequest(ownerId, chatId, clientMessageId, payloadHash);
+  logLatency("dynamodb_send_claim_ms", claimStartedAt);
 
   if (claim.state === "completed") {
-    return jsonResponse(event, 200, {
-      success: true,
-      messageId: claim.messageId,
-      clientMessageId
-    });
+    return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId });
   }
   if (claim.state === "pending") {
-    return jsonResponse(event, 202, {
-      success: true,
-      pending: true,
-      clientMessageId
-    });
+    return jsonResponse(event, 202, { success: true, pending: true, clientMessageId });
   }
 
   let result;
   try {
-    result = await sendWhatsAppText(
-      to,
-      messageText,
-      replyContext?.contextMessageId
-    );
+    result = await sendWhatsAppText(to, messageText, replyContext?.contextMessageId);
   } catch (error) {
-    await markSendRequestFailed(claim.ref, error);
+    if (error?.definitive) {
+      await updateSendRequest(ownerId, chatId, clientMessageId, {
+        status: "failed",
+        error: String(error.message || "Message could not be sent.").slice(0, 300)
+      });
+    }
     throw error;
   }
 
-  const messageRef = chatRef.collection("messages").doc(result.messageId);
   const timestamp = new Date();
-  const batch = db.batch();
-  batch.set(messageRef, {
+  await saveMessage(ownerId, chatId, {
     messageId: result.messageId,
     clientMessageId,
-    chatId,
     direction: "outgoing",
     type: "text",
     text: messageText,
     timestamp,
     status: "sending",
     source: body.source === "quick_reply" ? "quick_reply" : "manual",
-    ...getReplyMessageFields(replyContext),
+    ...(replyContext ? {
+      replyToMessageId: replyContext.messageDocumentId,
+      replyToMessageText: replyContext.text,
+      replyToMessageSender: replyContext.sender,
+      replyToMessageType: replyContext.type
+    } : {}),
     sender: "owner"
   });
-  batch.set(chatRef, {
+  await saveChat(ownerId, chatId, {
     customerPhone: chatId,
     lastMessage: messageText,
-    lastMessageAt: timestamp,
-    lastMessageDirection: "outgoing",
-    updatedAt: timestamp
-  }, { merge: true });
-  batch.set(claim.ref, {
-    status: "completed",
-    messageId: result.messageId,
-    updatedAt: timestamp
-  }, { merge: true });
-
-  const persistenceStartedAt = Date.now();
-  await batch.commit();
-  logLatency("firestore_send_persistence_ms", persistenceStartedAt);
-
-  return jsonResponse(event, 200, {
-    success: true,
-    messageId: result.messageId,
-    clientMessageId
+    lastMessageAt: timestamp.toISOString(),
+    lastMessageDirection: "outgoing"
   });
+  await updateSendRequest(ownerId, chatId, clientMessageId, {
+    status: "completed",
+    messageId: result.messageId
+  });
+
+  return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId });
 }
 
 async function updateChatState(event) {
