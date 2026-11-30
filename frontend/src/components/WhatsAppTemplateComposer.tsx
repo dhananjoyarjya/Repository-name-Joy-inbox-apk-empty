@@ -21,7 +21,9 @@ function bodyVariables(template: CustomerWhatsAppTemplate): number[] {
 function isSimpleTextTemplate(template: CustomerWhatsAppTemplate): boolean {
   return template.components.every((item) => {
     const type = String(item.type || "").toUpperCase();
-    return type === "BODY" || (type === "HEADER" && String(item.format || "").toUpperCase() === "TEXT");
+    if (type === "BODY" || type === "FOOTER") return true;
+    if (type !== "HEADER" || String(item.format || "").toUpperCase() !== "TEXT") return false;
+    return typeof item.text !== "string" || !/\\{\\{\\s*\\d+\\s*\\}\\}/.test(item.text);
   });
 }
 
