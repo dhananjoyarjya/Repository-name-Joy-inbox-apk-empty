@@ -30,6 +30,7 @@ const { OWNER_UID } = require("./owner");
 const { getWorkspaceForUser, getSubscriptionStatus, isSubscriptionEntitled } = require("./workspaces");
 const { getWhatsAppNumber, listWhatsAppNumbersForWorkspace } = require("./whatsapp-registry");
 const { getWhatsAppCredentials } = require("./secrets");
+const { connectCustomerWhatsApp } = require("./meta-onboarding");
 const { createWorkspaceChatStore } = require("./workspace-chat-store");
 const { getDocumentClient: getWorkspaceDocumentClient } = require("./dynamodb");
 const { getTableName: getWorkspaceTableName } = require("./dynamodb");
@@ -116,6 +117,22 @@ function logLatency(name, startedAt, details = {}) {
     durationMs: Math.max(0, Date.now() - startedAt),
     ...details
   }));
+}
+
+async function connectCustomerWhatsAppRoute(event) {
+  const user = await authenticateCustomer(event);
+  let body;
+  try { body = parseBody(event); }
+  catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) ||
+      Object.keys(body).length !== 3 ||
+      Object.keys(body).some(key => !["code", "wabaId", "phoneNumberId"].includes(key))) {
+    return jsonResponse(event, 400, { error: "code, wabaId, and phoneNumberId are required." });
+  }
+  const workspace = await getWorkspaceForUser(user.uid);
+  if (!workspace) return jsonResponse(event, 403, { error: "An active customer workspace is required." });
+  const connected = await connectCustomerWhatsApp(workspace.workspaceId, body);
+  return jsonResponse(event, 201, connected);
 }
 
 async function registerFcmToken(event) {
@@ -1283,6 +1300,16 @@ exports.handler = async (event) => {
         error: error.statusCode
           ? error.message
           : "Media could not be retrieved."
+      });
+    }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/whatsapp/connect")) {
+    try { return await connectCustomerWhatsAppRoute(event); }
+    catch (error) {
+      console.error("Customer WhatsApp onboarding failed:", { message: error.message, statusCode: error.statusCode });
+      return jsonResponse(event, error.statusCode || 502, {
+        error: error.statusCode ? error.message : "WhatsApp account could not be connected."
       });
     }
   }
