@@ -45,3 +45,46 @@ test("does not expose Meta error payloads or credentials", async () => {
     error => error.statusCode === 502 && error.metaCode === 100 && !error.message.includes("private token detail")
   );
 });
+
+test("follows safe Meta pagination and deduplicates templates", async () => {
+  const requested = [];
+  const templates = await listWhatsAppTemplates({
+    businessAccountId: "1234567",
+    accessToken: "tenant-secret-token-123456789"
+  }, {
+    fetch: async (url) => {
+      const parsed = new URL(url);
+      requested.push(parsed.toString());
+      if (requested.length === 1) return {
+        ok: true,
+        json: async () => ({
+          data: [{ id: "tpl-1", name: "welcome", status: "APPROVED" }],
+          paging: { next: "https://graph.facebook.com/v26.0/1234567/message_templates?after=cursor-2" }
+        })
+      };
+      return { ok: true, json: async () => ({ data: [
+        { id: "tpl-1", name: "welcome", status: "APPROVED" },
+        { id: "tpl-2", name: "follow_up", status: "APPROVED" }
+      ] }) };
+    }
+  });
+  assert.equal(requested.length, 2);
+  assert.deepEqual(templates.map(item => item.id), ["tpl-1", "tpl-2"]);
+});
+
+test("rejects unsafe Meta pagination URLs before forwarding tenant credentials", async () => {
+  let calls = 0;
+  await assert.rejects(listWhatsAppTemplates({
+    businessAccountId: "1234567",
+    accessToken: "tenant-secret-token-123456789"
+  }, {
+    fetch: async () => {
+      calls += 1;
+      return { ok: true, json: async () => ({
+        data: [{ id: "tpl-1", name: "welcome", status: "APPROVED" }],
+        paging: { next: "https://attacker.example/steal-token" }
+      }) };
+    }
+  }), /unsafe templates pagination URL/);
+  assert.equal(calls, 1);
+});
