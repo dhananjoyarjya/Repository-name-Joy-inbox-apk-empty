@@ -116,3 +116,13 @@ test("Quick Replies are isolated to each workspace", async () => {
   await store.deleteQuickReply(workspaceB, reply.id);
   assert.deepEqual(sent.at(-1).input.Key, { PK: `WORKSPACE#${workspaceB}#QUICK_REPLIES`, SK: `QUICK_REPLY#${reply.id}` });
 });
+
+
+test("chat state updates require and retain the matching workspace index", async () => {
+  await store.updateChatState(workspaceA, "919876543210", { pinned: true, archived: false, unreadCount: 0 });
+  const update = sent.at(-1).input;
+  assert.deepEqual(update.Key, { PK: `WORKSPACE#${workspaceA}#CHATS`, SK: "CHAT#919876543210" });
+  assert.match(update.ConditionExpression, /workspaceId = :workspace/);
+  assert.equal(update.ExpressionAttributeValues[":workspace"], workspaceA);
+  assert.equal(update.ExpressionAttributeValues[":pinned"], true);
+});
