@@ -114,7 +114,7 @@ export default function ConnectWhatsApp() {
       auth_type: "rerequest",
       response_type: "code",
       override_default_response_type: true,
-      extras: { version: 4 },
+      extras: {},
     });
   }
 
