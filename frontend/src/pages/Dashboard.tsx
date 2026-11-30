@@ -78,6 +78,7 @@ import {
 import { mergeChatMessages } from "../services/messageReconciliation";
 import QuickReplies from "../components/QuickReplies";
 import WhatsAppTemplatesPanel from "../components/WhatsAppTemplatesPanel";
+import WhatsAppTemplateComposer from "../components/WhatsAppTemplateComposer";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
 
 type View = "chats" | "contacts" | "replies" | "templates" | "archived" | "settings";
@@ -2453,6 +2454,7 @@ export default function Dashboard() {
                     onSlashActiveIndexChange={setSlashActiveIndex}
                   />
                 )}
+                <WhatsAppTemplateComposer recipient={selectedChat.customerPhone} disabled={sending || Boolean(attachment)} />
                 <input
                   ref={fileInput}
                   className="visually-hidden"
