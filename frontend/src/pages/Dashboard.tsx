@@ -12,6 +12,7 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeft,
+  BarChart3,
   Bell,
   Check,
   CheckCheck,
@@ -76,10 +77,11 @@ import { mergeChatMessages } from "../services/messageReconciliation";
 import QuickReplies from "../components/QuickReplies";
 import ConversationWorkspace from "../components/ConversationWorkspace";
 import TemplateComposer from "../components/TemplateComposer";
+import AnalyticsPanel from "../components/AnalyticsPanel";
 import type { Chat, ChatMessage, Contact, ReplyContext } from "../types";
 
 
-type View = "chats" | "contacts" | "replies" | "archived" | "settings";
+type View = "chats" | "contacts" | "replies" | "archived" | "settings" | "analytics";
 type ChatFilter = "all" | "unread" | "pinned";
 type Theme = "light" | "dark" | "system";
 type ContactRequest = { name: string; phone: string };
@@ -1768,6 +1770,7 @@ export default function Dashboard() {
     { key: "replies", label: "Quick replies", icon: MessageSquareText },
     { key: "archived", label: "Archived", icon: Archive },
     { key: "settings", label: "Settings", icon: Settings },
+    { key: "analytics", label: "Analytics", icon: BarChart3 },
   ];
 
   const openConversation = view === "chats" && Boolean(selectedChat) && !mobileListOpen;
@@ -1822,7 +1825,7 @@ export default function Dashboard() {
             <div>
               <p className="eyebrow">Made by Dhananjoy</p>
               <h1>
-                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : "Settings"}
+                {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : view === "analytics" ? "Analytics" : "Settings"}
               </h1>
             </div>
             <span className={`connection-indicator ${listError ? "offline" : ""}`} title="Conversation updates are refreshed from AWS">
@@ -1921,6 +1924,8 @@ export default function Dashboard() {
                 contactRequest={contactRequest}
                 onContactRequestHandled={() => setContactRequest(null)}
               />
+            ) : view === "analytics" ? (
+              <AnalyticsPanel />
             ) : view === "settings" ? (
               <div className="settings-list">
                 <p className="settings-section-title">Appearance</p>
