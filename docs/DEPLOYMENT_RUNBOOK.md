@@ -1,50 +1,53 @@
 # Deployment and verification runbook
 
-## Approval boundary
+## Production is not authorized
 
-Do not upload a Lambda package, change the existing Function URL, deploy Cloudflare Pages, run a live Razorpay transaction, or send production WhatsApp messages without explicit owner approval. Building local review artifacts is not deployment.
+- Do not upload a Lambda ZIP or change the current Function URL.
+- Do not deploy Cloudflare Pages.
+- Do not use live Razorpay keys, send production WhatsApp messages, or register a production Meta webhook during validation.
+- `docs/AWS_CONFIGURATION.md` and `docs/ENVIRONMENT_VARIABLES.md` distinguish repository candidates from owner-supplied values and live verification.
 
-## Local validation
-
-From the repository root:
+## Local checks
 
 ```bash
 npm test --prefix backend
 npm test --prefix frontend
 npm run build --prefix frontend
-npm audit --omit=dev --prefix backend
-npm audit --omit=dev --prefix frontend
+npm audit --prefix backend
+npm audit --prefix frontend
 ```
 
-The backend targets Node.js 22.x. Report the local Node version if it differs.
+The audits may report advisories; review severity and fix availability rather than treating an audit command's exit code as proof of safety.
 
-## Review artifacts
+## Prepare a Lambda package without overwriting the old ZIP
 
-Build Lambda package from `backend/`:
+The handler is `index.handler`; the ZIP root must contain `index.js`, `src/`, and production `node_modules/`.
 
 ```bash
-npm install --omit=dev
-zip -qr ../joy-inbox-lambda-latest.zip index.js src node_modules
-unzip -l ../joy-inbox-lambda-latest.zip | head -80
+cd backend
+OUT=../joy-inbox-lambda-prepared.zip
+test ! -e "$OUT" || { echo "Refusing to overwrite $OUT"; exit 1; }
+zip -qr "$OUT" index.js src node_modules
+unzip -l "$OUT"
 ```
 
-The ZIP root must contain `index.js`, `src/`, and `node_modules/`. Do not overwrite or upload the older `joy-inbox-lambda.zip`.
+The repository already contains a separate root-level `joy-inbox-lambda.zip`; do not overwrite or upload it. Keep the newly prepared package separate for owner review. Packaging is not deployment approval.
 
-Build the frontend with the verified public Cognito/API variables from Cloudflare Pages. Meta app/config IDs must come from the owner; leaving them unset makes Embedded Signup unavailable in the build. The current local review build used repository example values with Meta IDs unset; those values are not live-verified and must not be treated as deployment-ready. `npm run build` only generates frontend files in ignored `frontend/dist/`; it does not deploy.
+## Build Cloudflare Pages assets without deploying
 
-## Existing Function URL
+Run `npm run build --prefix frontend`; Vite writes the static site to `frontend/dist`. Use the owner's confirmed public build variables from `docs/ENVIRONMENT_VARIABLES.md`. This produces build output only and does not publish to Cloudflare. The repository GitHub Pages workflow is separate and does not verify Cloudflare configuration.
 
-Repository candidate: `https://g3n655bvujiyduuoufhk53ahpy0mkzll.lambda-url.ap-south-1.on.aws/`. An anonymous GET probe reached it and returned HTTP 403 `AccessDeniedException` before application routing. The endpoint responds, but this does not verify its configured auth mode, deployed Lambda version, or routes. Owner must verify the Function URL/resource policy against the browser's Cognito bearer-token flow. Do not change or recreate the URL.
+## Existing Function URL read-only checks
 
-## Owner-controlled live verification
+The repository candidate URL is `https://g3n655bvujiyduuoufhk53ahpy0mkzll.lambda-url.ap-south-1.on.aws/`. Do not change it. In this work session, unauthenticated `GET /status`, `/subscription`, `/chats`, `/whatsapp/connection`, and `/webhook` all returned AWS `403 Forbidden`, before route-specific responses. This confirms the URL host responds, but not the Function URL authorization/resource policy, Lambda invocation, or any API route. The owner must inspect the live AWS configuration.
 
-After an approved non-production deployment and with actual credentials:
+Do not invoke state-changing routes or test live Razorpay, Meta, WhatsApp, or S3 operations until the owner provides authorized test accounts and explicitly approves those tests. AWS account-level verification requires owner access; no AWS CLI credentials are assumed.
 
-1. Cognito login and owner/customer role checks.
-2. Read-only `/status`, `/subscription`, `/whatsapp/connection`, and `/admin/customers` calls.
-3. Meta Embedded Signup, then two tenants with distinct WABA/phone IDs; verify webhook routing and message/media partition separation.
-4. Razorpay test plan creation, checkout, server payment lookup/signature checks, webhook status updates, duplicate replay, and recurring charges.
-5. Media upload/download/deletion and migration counts against real test objects.
-6. Cloudflare callback/CORS configuration and Android FCM background/locked-screen behavior.
+## Owner actions before any production deployment
 
-See [`AWS_CONFIGURATION.md`](./AWS_CONFIGURATION.md), [`ENVIRONMENT_VARIABLES.md`](./ENVIRONMENT_VARIABLES.md), and [`SECURITY_CHECKLIST.md`](./SECURITY_CHECKLIST.md). Keep source records and objects until the owner reviews migration and application checks.
+1. Verify the AWS account, region, Lambda, unchanged Function URL, Cognito identifiers, DynamoDB table, S3 bucket and execution role.
+2. Review and apply the least-privilege IAM proposal in `docs/AWS_CONFIGURATION.md`; confirm the S3 bucket remains private and retention/legal requirements.
+3. Configure real Meta App ID/Embedded Signup configuration, supported Graph API versions, webhook settings and owner-controlled test WABA.
+4. Configure Razorpay test credentials, merchant-created plan IDs and webhook settings; verify test checkout and signed webhook delivery.
+5. Configure Cloudflare Pages variables and run customer/team tenant tests in an approved test environment.
+6. Approve deployment explicitly. No production deployment is part of this runbook's validation.

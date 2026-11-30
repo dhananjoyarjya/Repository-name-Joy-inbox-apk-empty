@@ -1,34 +1,19 @@
-# AWS Lambda deployment
+# AWS Lambda package
 
-The backend entry point is `index.handler`. The existing function is `joy-inbox-api` in `ap-south-1`, with Node.js 22.x. Do not create a replacement function or Function URL. Preserve the existing URL recorded in [`../docs/AWS_CONFIGURATION.md`](../docs/AWS_CONFIGURATION.md).
+The Lambda handler is `index.handler` (Node.js 22.x). The deployment ZIP root must contain `index.js`, `src/`, and production `node_modules/`.
 
-## Build a package for review
+The repository workflow `.github/workflows/build-lambda-deployment.yml` installs production dependencies, runs backend tests, packages the backend, and uploads a versioned artifact. It does not deploy to AWS. Do not upload a package until the owner explicitly approves deployment; do not change the existing Function URL or overwrite the checked-in/root legacy `joy-inbox-lambda.zip`.
 
-From `backend/`, install runtime dependencies and create a ZIP whose root contains `index.js`, `src/`, and `node_modules/`:
+To prepare a local ZIP, follow [`docs/DEPLOYMENT_RUNBOOK.md`](../docs/DEPLOYMENT_RUNBOOK.md) and choose a new output path. Review its file list before use.
 
-```sh
-npm install --omit=dev
-zip -qr ../joy-inbox-lambda-latest.zip index.js src node_modules
-```
+## Runtime storage
 
-The package is for review only. Upload/deploy to Lambda only after explicit owner approval. Do not overwrite the older `joy-inbox-lambda.zip` package.
+The backend's configured target is the existing S3 bucket `joy-inbox-business-media-2026` in `ap-south-1`. New customer media uses keys under `tenants/<tenant-sub>/messages/<chat>/<message>`. Authenticated retrieval checks the tenant prefix and returns short-lived S3 signed URLs. The live bucket privacy policy has not been checked. Firebase Storage is not part of the application runtime media path.
 
-The GitHub Actions workflow `.github/workflows/build-lambda-deployment.yml` builds a versioned package and runs backend tests; it does not deploy Lambda.
+The migration script can read legacy Firebase Storage objects, copy them into tenant-scoped keys in the existing S3 bucket, and retain all source objects. Do not delete source media during migration. The bucket, IAM permissions, deployed Lambda configuration, and live S3 access remain unverified. Review [`docs/AWS_CONFIGURATION.md`](../docs/AWS_CONFIGURATION.md) before requesting account changes.
 
-## Active architecture
+## Provider and secret configuration
 
-- Cognito ID tokens authenticate API requests.
-- Tenant records and FCM device registrations use DynamoDB `JoyInboxMessages`.
-- Customer media is stored in S3 bucket `joy-inbox-business-media-2026`; new keys use `tenants/<cognito-sub>/messages/<chat>/<message>`.
-- Tenant WhatsApp access tokens are stored in Secrets Manager as `joy-inbox/whatsapp/<cognito-sub>`.
-- Firebase Admin is retained for FCM delivery and the one-time legacy Firestore/Storage migration only. Runtime media APIs do not use Firebase Storage.
+Use [`docs/ENVIRONMENT_VARIABLES.md`](../docs/ENVIRONMENT_VARIABLES.md) for the variables read by the code. Customer WhatsApp tokens are stored in per-tenant Secrets Manager entries. Platform-level Meta, Razorpay, legacy WhatsApp fallback, and optional Firebase secrets are currently read from Lambda environment variables; the backend does not resolve Secrets Manager ARNs for those values.
 
-Configure the existing Lambda environment from [`./.env.example`](./.env.example) and [`../docs/ENVIRONMENT_VARIABLES.md`](../docs/ENVIRONMENT_VARIABLES.md). Use the least-privilege policy proposal in [`../docs/AWS_CONFIGURATION.md`](../docs/AWS_CONFIGURATION.md). Repository values are candidates, not proof of live AWS settings.
-
-## Existing-media preservation
-
-The legacy migration script reads existing Firestore/Storage records and copies media to DynamoDB/S3. It does not delete source records or objects. S3 media copies use conditional creation so an existing destination object is not overwritten. Run a dry run, review counts, then apply only with owner approval and verified AWS credentials.
-
-## Release checks
-
-Run `npm test` from `backend/`. A generated ZIP and a successful build do not verify live Lambda settings, IAM permissions, webhook behavior, or production API reachability.
+The platform owner must provide actual Meta App/config IDs, a supported Graph API version, Razorpay test credentials, and merchant-created monthly plan IDs. Do not use placeholders as values. No live verification or deployment is claimed.

@@ -6,6 +6,7 @@ import ProtectedRoute from "./components/ProtectedRoute";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import SubscriptionPage from "./pages/SubscriptionPage";
+import AdminCustomersPage from "./pages/AdminCustomersPage";
 import SubscriptionGate from "./components/SubscriptionGate";
 
 export default function App() {
@@ -33,6 +34,7 @@ export default function App() {
 
           <Route element={<ProtectedRoute />}>
             <Route path="/plans" element={<SubscriptionPage />} />
+            <Route path="/admin/customers" element={<AdminCustomersPage />} />
             <Route path="/" element={<SubscriptionGate><Dashboard /></SubscriptionGate>} />
           </Route>
 

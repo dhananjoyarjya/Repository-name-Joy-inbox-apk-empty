@@ -2318,3 +2318,89 @@ html[data-theme="dark"] .app-shell [class*="border-gray-"] {
 .team-member-row > div { flex: 1; min-width: 0; display: grid; gap: 3px; }
 .team-member-row strong { font-size: 12px; overflow-wrap: anywhere; }
 .team-member-row small { color: var(--muted, #687080); font-size: 10px; }
+
+.admin-page {
+  width: min(1120px, 100%);
+  min-height: 100%;
+  margin: 0 auto;
+  padding: 28px clamp(16px, 4vw, 42px);
+  overflow: auto;
+  background: var(--app-background);
+  color: var(--primary-text);
+}
+.admin-header { margin-bottom: 24px; }
+.admin-header h1 { margin: 12px 0 5px; font-size: 25px; }
+.admin-header p, .admin-section-heading p { margin: 0; color: var(--secondary-text); font-size: 13px; }
+.admin-back-link { color: var(--primary-green-dark); font-size: 13px; text-decoration: none; }
+.admin-search { display: grid; gap: 8px; margin-bottom: 16px; }
+.admin-search > label, .admin-grant-form > label { color: var(--secondary-text); font-size: 12px; font-weight: 600; }
+.admin-search > div { display: flex; gap: 8px; }
+.admin-search input, .admin-grant-form input:not([type="radio"]), .admin-grant-form textarea {
+  width: 100%; min-height: 40px; padding: 9px 11px; border: 1px solid var(--border-color);
+  border-radius: 9px; background: var(--surface-primary); color: var(--primary-text);
+}
+.admin-search button, .admin-pagination button, .admin-grant-form > button {
+  min-height: 40px; padding: 0 15px; border: 0; border-radius: 9px;
+  background: var(--primary-green-dark); color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.admin-search button:disabled, .admin-pagination button:disabled, .admin-grant-form button:disabled { opacity: .55; }
+.admin-content { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, .9fr); align-items: start; gap: 16px; }
+.admin-customer-list, .admin-access-panel {
+  min-width: 0; padding: 16px; border: 1px solid var(--border-color);
+  border-radius: 12px; background: var(--surface-primary);
+}
+.admin-section-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+.admin-section-heading h2 { margin: 0; font-size: 16px; }
+.admin-section-heading > span { color: var(--secondary-text); font-size: 11px; }
+.admin-customer-row {
+  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 9px; border: 0; border-top: 1px solid var(--border-color);
+  background: transparent; color: var(--primary-text); text-align: left;
+}
+.admin-customer-row:hover, .admin-customer-row.selected { background: var(--surface-hover); }
+.admin-customer-row > span:first-child { display: grid; min-width: 0; gap: 4px; }
+.admin-customer-row strong, .admin-customer-row small, .admin-customer-status { overflow-wrap: anywhere; }
+.admin-customer-row strong { font-size: 13px; }
+.admin-customer-row small, .admin-customer-status { color: var(--secondary-text); font-size: 11px; }
+.admin-customer-status { max-width: 44%; text-align: right; }
+.admin-pagination { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+.admin-pagination button { min-height: 34px; background: var(--surface-secondary); color: var(--primary-text); }
+.admin-entitlement { display: grid; gap: 10px; margin: 18px 0; }
+.admin-entitlement div { display: grid; gap: 3px; }
+.admin-entitlement dt { color: var(--secondary-text); font-size: 11px; }
+.admin-entitlement dd { margin: 0; overflow-wrap: anywhere; font-size: 12px; }
+.admin-grant-form { display: grid; gap: 10px; padding-top: 15px; border-top: 1px solid var(--border-color); }
+.admin-grant-form h3 { margin: 0; font-size: 14px; }
+.admin-choice { display: flex; align-items: center; gap: 8px; color: var(--primary-text); font-size: 13px; }
+.admin-choice input { accent-color: var(--primary-green-dark); }
+.admin-grant-form > label:not(.admin-choice) { display: grid; gap: 6px; }
+.admin-grant-form textarea { resize: vertical; }
+.admin-grant-form > .admin-revoke-button { border: 1px solid var(--error-color); background: transparent; color: var(--error-color); }
+.admin-empty { padding: 20px 8px; color: var(--secondary-text); font-size: 13px; text-align: center; }
+.admin-notice, .admin-error { padding: 10px 12px; border-radius: 8px; font-size: 13px; }
+.admin-notice { background: color-mix(in srgb, var(--primary-green) 15%, var(--surface-primary)); }
+.admin-error { background: color-mix(in srgb, var(--error-color) 12%, var(--surface-primary)); color: var(--error-color); }
+@media (max-width: 760px) { .admin-content { grid-template-columns: minmax(0, 1fr); } }
+
+.whatsapp-signup {
+  display: grid;
+  gap: 8px;
+  margin: 10px 0 16px;
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--surface-primary);
+}
+.whatsapp-signup > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.whatsapp-signup h3 { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 13px; }
+.whatsapp-connected { display: inline-flex; align-items: center; gap: 4px; color: var(--primary-green-dark); font-size: 11px; }
+.whatsapp-connection-summary { display: grid; gap: 3px; font-size: 12px; }
+.whatsapp-connection-summary span, .whatsapp-connection-summary small { color: var(--secondary-text); font-size: 11px; }
+.whatsapp-setup-required { margin: 0; color: var(--secondary-text); font-size: 11px; }
+.whatsapp-signup-form { display: grid; gap: 9px; padding-top: 9px; border-top: 1px solid var(--border-color); }
+.whatsapp-signup-form p { margin: 0; overflow-wrap: anywhere; color: var(--secondary-text); font-size: 11px; }
+.whatsapp-signup-form label { display: grid; gap: 5px; color: var(--secondary-text); font-size: 11px; }
+.whatsapp-signup-form input { min-height: 38px; border: 1px solid var(--border-color); border-radius: 8px; padding: 8px 10px; background: var(--surface-primary); color: var(--primary-text); }
+.whatsapp-signup-form button { min-height: 38px; border: 0; border-radius: 8px; background: var(--primary-green-dark); color: white; font-size: 12px; font-weight: 600; }
+.whatsapp-signup-form button:disabled { opacity: .55; }
+.whatsapp-signup-notice { margin: 0; color: var(--primary-green-dark); font-size: 11px; }

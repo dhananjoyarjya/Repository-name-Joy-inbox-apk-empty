@@ -1,40 +1,53 @@
 # Joy Inbox Project Audit
 
-## Audited source baseline
+## Repository and architecture
 
-- Baseline commit: `a4033ba` (`Harden tenant billing and media boundaries`)
-- Runtime: React 19/TypeScript/Vite frontend; Node.js 22 AWS Lambda backend
-- Authentication: Amazon Cognito
-- Application records: Amazon DynamoDB `JoyInboxMessages`
-- Customer media: Amazon S3 `joy-inbox-business-media-2026`
-- Per-tenant WhatsApp tokens: AWS Secrets Manager
-- Firebase: FCM delivery and legacy Firestore/Storage migration only
+- Latest existing commit: `a4033ba` (`Harden tenant billing and media boundaries`); no new commit was created.
+- Frontend: React 19, TypeScript, Vite.
+- Backend: Node.js CommonJS Lambda; deployment target documented as Node.js 22.x.
+- Authentication: Amazon Cognito Hosted UI/ID tokens. Customer Cognito `sub` is the tenant identifier; active platform-owner team members retain the shared legacy workspace.
+- Application data: DynamoDB `JoyInboxMessages`, `OWNER#<tenant>` partitions.
+- Runtime media: AWS S3 bucket candidate `joy-inbox-business-media-2026`; new customer object keys are `tenants/<tenant>/messages/<chat>/<message>`. Firebase Storage is only a legacy migration source, not runtime storage.
+- FCM is the remaining Firebase runtime integration. Firebase Admin is also used for the explicit one-time legacy migration.
+- AWS resource values are repository candidates until confirmed in the live account.
 
-Repository resource names and IDs are not independently verified against AWS/Cloudflare. Do not treat source configuration as a live deployment report.
+## Application implementation
 
-## Architecture findings and changes
+| Area | Worktree status | Verification |
+|---|---|---|
+| Platform-owner customer search | Implemented | Frontend typechecked; backend admin guard tested |
+| Lifetime/time-limited Free Pro grants and revoke | Implemented | Backend authorization/plan/tenant tests pass |
+| Meta Embedded Signup customer UI | Implemented, owner config missing | Frontend production build passes; no live Meta config |
+| Customer WhatsApp credentials/phone routing | Implemented in source | Mock credential-routing and webhook-route tests pass |
+| S3 customer media and legacy migration | Tenant-prefixed S3 paths; source objects retained | Local boundary tests pass; live bucket/account not verified |
+| Razorpay subscription APIs and checkout | Implemented in source | Mock create/cancel/signature/captured-payment tests pass |
+| Razorpay webhook processing | Signature, deduplication/retry and tenant mapping implemented | Mock tests pass; no provider delivery test |
+| Tenant isolation | Auth-derived partitioning and provider/media tenant routing reviewed; automated customer replies now reserve quota | Focused tests pass; live cross-tenant test remains required |
+| AWS IAM/environment preparation | Proposal and owner checklist documented | Not applied or live verified |
+| Existing Function URL/routes | URL unchanged | All five unauthenticated probes returned AWS `403 Forbidden` before route behavior could be verified |
+| Lambda/Cloudflare builds | Lambda ZIP and frontend build prepared locally | No production deployment |
 
-- New media writes and signed reads use the configured S3 client; customer keys are tenant-prefixed.
-- Legacy Firebase Storage media remains a migration source. Migration is copy-only and S3 copies use conditional creation to avoid overwriting existing destination keys.
-- Admin customer search and Free Pro grant/revoke controls are implemented. The browser hides the controls unless Cognito `sub` matches the configured platform-owner subject; backend APIs independently enforce platform-owner authorization.
-- Customer-facing Meta Embedded Signup now collects Meta's auth code/business identifiers and six-digit WhatsApp registration PIN, then calls the tenant-scoped backend onboarding route.
-- Razorpay create/verify/cancel handlers are separately routed functions. Checkout verifies the HMAC and retrieves the subscription/payment from Razorpay. Webhook event IDs distinguish recurring charge payment IDs, and event records are written after successful processing to permit retries after processing failures.
-- Direct text, media, and template sends reserve tenant quota. Webhook-triggered greeting and workflow sends now also reserve quota for customer tenants; the legacy platform-owner workspace retains its existing exemption.
-- README and deployment/audit documents now describe Cognito, DynamoDB, S3, Secrets Manager, and Firebase's limited role accurately.
+## Local verification evidence
 
-## Verification state
+- Backend: 39/39 tests pass.
+- Frontend: 3/3 tests pass.
+- Frontend production TypeScript/Vite build passes.
+- Backend and frontend dependency audits each report zero vulnerabilities.
+- Prepared Lambda ZIP passes `unzip -t`.
+- `git diff --check` passes.
+- Validation ran under Node.js 24.22.2, not the Lambda's documented Node.js 22.x runtime.
 
-Local validation on 2026-11-30: backend tests **39/39**, frontend tests **3/3**, frontend TypeScript/production build passed, both production dependency audits reported **0 vulnerabilities**, and `git diff --check` passed. The Lambda review ZIP was generated locally. The frontend build used repository example values and has not been validated against live Cloudflare/Cognito/AWS resources. See [`IMPLEMENTATION_STATUS.md`](./IMPLEMENTATION_STATUS.md).
+These are source and mock-based checks. They do not prove live Cognito, DynamoDB, S3, Lambda, Meta, Razorpay, WhatsApp, or FCM behavior.
 
-Anonymous read-only probes reached the repository-recorded Function URL but returned HTTP 403 `AccessDeniedException` before application routing. This does not verify its configured auth mode, deployed version, or routes. Local route dispatch and unit tests do not prove live AWS, Meta, Razorpay, Cloudflare, Android push, or media-migration behavior.
+## Remaining owner actions
 
-## Owner actions and blockers
+1. Verify the AWS account, live resources, Lambda execution role, current Function URL authorization/resource policy, and Cloudflare project configuration. Do not change the Function URL.
+2. Resolve the observed `403 Forbidden` at the AWS Function URL front door before attempting authenticated/live route tests.
+3. Confirm S3 private-access controls, encryption, versioning, lifecycle/retention, and permission scope; validate migration/media access without deleting source data.
+4. Provide Meta App ID, Embedded Signup configuration ID, supported Graph API version, webhook settings, and authorized test WABA.
+5. Provide Razorpay test credentials, actual merchant-created monthly plan IDs, and webhook settings; execute a test checkout and signed webhook.
+6. Approve deployment explicitly. No production deploy was performed.
 
-- Verify the existing Lambda, unchanged Function URL, region/account, DynamoDB table, S3 bucket, Cognito settings, owner `sub`, and execution-role policies.
-- Investigate the existing Function URL's `AccessDeniedException`; confirm its auth mode/resource policy is compatible with the browser's Cognito bearer-token requests. Do not change or recreate the URL without explicit approval.
-- Supply actual Meta app ID/secret and Embedded Signup config ID; validate a customer WABA in a Meta-controlled test environment.
-- Supply real Razorpay test credentials, webhook secret, and merchant-created monthly plan IDs; run test Checkout and webhook replay.
-- Set Cloudflare public build variables, including owner subject and Meta public configuration, and verify Cognito callback origins.
-- Review migration dry-run counts and execute copy-only migration only with approved AWS/Firebase credentials.
-- Apply an S3 lifecycle policy and verify bucket encryption, public-access block, and existing data.
-- Approve any Lambda/Cloudflare production deployment separately; none was performed.
+## Worktree state
+
+The application and documentation changes are uncommitted. The root `package-lock.json` modification was already present and was not intentionally changed. `backend/package-lock.json` was added from the unchanged dependency manifest so the backend dependency audit could run.

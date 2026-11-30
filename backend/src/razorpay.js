@@ -1,19 +1,31 @@
 "use strict";
 
 const crypto = require("crypto");
-const { getNamedRecord, saveNamedRecord } = require("./awsRepository");
+const repository = require("./awsRepository");
+const { getNamedRecord, saveNamedRecord, createNamedRecordIfAbsent } = repository;
 const { getPlan } = require("./subscriptionPolicy");
+
+function isHexSignature(value) {
+  return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
+}
+
+function isRazorpayId(value) {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+}
 
 function verifySubscriptionCheckout({ subscriptionId, paymentId, signature }) {
   const secret = process.env.RAZORPAY_KEY_SECRET;
-  if (!secret || typeof subscriptionId !== "string" || typeof paymentId !== "string" || typeof signature !== "string") return false;
+  if (!secret || !isRazorpayId(subscriptionId) || !isRazorpayId(paymentId) || !isHexSignature(signature)) return false;
   const expected = crypto.createHmac("sha256", secret).update(paymentId + "|" + subscriptionId).digest("hex");
   const a = Buffer.from(expected, "hex");
   const b = Buffer.from(signature, "hex");
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-async function verifyCheckoutWithRazorpay(subscriptionId, paymentId) {
+async function verifyCheckoutWithRazorpay(subscriptionId, paymentId, planId, fetcher = fetch) {
+  if (!isRazorpayId(subscriptionId) || !isRazorpayId(paymentId)) {
+    throw Object.assign(new Error("Valid Razorpay subscription and payment IDs are required."), { statusCode: 400 });
+  }
   const keyId = process.env.RAZORPAY_KEY_ID;
   const keySecret = process.env.RAZORPAY_KEY_SECRET;
   if (!keyId || !keySecret) {
@@ -22,10 +34,17 @@ async function verifyCheckoutWithRazorpay(subscriptionId, paymentId) {
     error.code = "RAZORPAY_NOT_CONFIGURED";
     throw error;
   }
+  const expectedPlanId = planId ? monthlyPlanId(planId) : undefined;
+  if (planId && !expectedPlanId) {
+    const error = new Error("The Razorpay plan for this subscription is not configured.");
+    error.statusCode = 503;
+    error.code = "RAZORPAY_NOT_CONFIGURED";
+    throw error;
+  }
   const auth = Buffer.from(keyId + ":" + keySecret).toString("base64");
   const [subscriptionResponse, paymentResponse] = await Promise.all([
-    fetch("https://api.razorpay.com/v1/subscriptions/" + encodeURIComponent(subscriptionId), { headers: { Authorization: "Basic " + auth } }),
-    fetch("https://api.razorpay.com/v1/payments/" + encodeURIComponent(paymentId), { headers: { Authorization: "Basic " + auth } })
+    fetcher("https://api.razorpay.com/v1/subscriptions/" + encodeURIComponent(subscriptionId), { headers: { Authorization: "Basic " + auth } }),
+    fetcher("https://api.razorpay.com/v1/payments/" + encodeURIComponent(paymentId), { headers: { Authorization: "Basic " + auth } })
   ]);
   const subscription = await subscriptionResponse.json().catch(() => ({}));
   const payment = await paymentResponse.json().catch(() => ({}));
@@ -34,7 +53,10 @@ async function verifyCheckoutWithRazorpay(subscriptionId, paymentId) {
     error.statusCode = 502;
     throw error;
   }
-  if (subscription.id !== subscriptionId || payment.subscription_id !== subscriptionId || !["captured", "authorized"].includes(payment.status)) {
+  if (subscription.id !== subscriptionId ||
+      (expectedPlanId && subscription.plan_id !== expectedPlanId) ||
+      payment.subscription_id !== subscriptionId ||
+      payment.status !== "captured") {
     const error = new Error("Razorpay payment is not a verified capture for this subscription.");
     error.statusCode = 402;
     throw error;
@@ -44,7 +66,7 @@ async function verifyCheckoutWithRazorpay(subscriptionId, paymentId) {
 
 function verifyWebhookBody(rawBody, signature) {
   const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
-  if (!secret || typeof signature !== "string") return false;
+  if (!secret || !Buffer.isBuffer(rawBody) || !isHexSignature(signature)) return false;
   const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
   const a = Buffer.from(expected, "hex");
   const b = Buffer.from(signature, "hex");
@@ -63,19 +85,6 @@ function monthlyPlanId(planId) {
   return process.env[map[plan.id]];
 }
 
-function getWebhookEventId(payload, rawBody, providerEventId) {
-  const providerId = String(providerEventId || payload.id || "").trim();
-  if (/^[A-Za-z0-9._:-]{1,160}$/.test(providerId)) return "PROVIDER:" + providerId;
-
-  const event = String(payload.event || "unknown").replace(/[^A-Za-z0-9._+-]/g, "_").slice(0, 80);
-  const paymentId = String(payload.payload?.payment?.entity?.id || "");
-  if (/^[A-Za-z0-9_-]{1,100}$/.test(paymentId)) return event + ":" + paymentId;
-
-  const subscriptionId = String(payload.payload?.subscription?.entity?.id || "");
-  const digest = crypto.createHash("sha256").update(rawBody).digest("hex");
-  return event + ":" + (subscriptionId || "unmapped") + ":" + digest;
-}
-
 async function createSubscription(tenantId, planId, interval = "monthly") {
   if (interval !== "monthly") {
     const error = new Error("Only owner-configured monthly billing is currently available.");
@@ -91,6 +100,15 @@ async function createSubscription(tenantId, planId, interval = "monthly") {
     error.statusCode = 503;
     error.code = "RAZORPAY_NOT_CONFIGURED";
     throw error;
+  }
+  const current = await getNamedRecord(tenantId, "SUBSCRIPTION", "current");
+  if (current?.razorpaySubscriptionId) {
+    if (current.status === "pending") {
+      return { keyId, subscriptionId: current.razorpaySubscriptionId };
+    }
+    if (!["cancelled", "completed"].includes(current.status)) {
+      throw Object.assign(new Error("A Razorpay subscription already exists for this workspace."), { statusCode: 409 });
+    }
   }
   const auth = Buffer.from(keyId + ":" + keySecret).toString("base64");
   const response = await fetch("https://api.razorpay.com/v1/subscriptions", {
@@ -124,6 +142,9 @@ async function createSubscription(tenantId, planId, interval = "monthly") {
 }
 
 async function cancelSubscription(tenantId, cancelAtCycleEnd = true) {
+  if (typeof cancelAtCycleEnd !== "boolean") {
+    throw Object.assign(new Error("cancelAtCycleEnd must be a boolean."), { statusCode: 400 });
+  }
   const subscription = await getNamedRecord(tenantId, "SUBSCRIPTION", "current");
   const subscriptionId = String(subscription?.razorpaySubscriptionId || "");
   if (!subscriptionId) {
@@ -156,25 +177,59 @@ async function cancelSubscription(tenantId, cancelAtCycleEnd = true) {
   return payload;
 }
 
-async function processVerifiedWebhook(rawBody, signature, providerEventId) {
+function webhookEventKey(rawBody) {
+  if (!Buffer.isBuffer(rawBody)) throw new TypeError("A raw Razorpay webhook body is required.");
+  return "body:" + crypto.createHash("sha256").update(rawBody).digest("hex");
+}
+
+async function processVerifiedWebhook(rawBody, signature, providerEventId, persistence = repository) {
   if (!verifyWebhookBody(rawBody, signature)) {
     const error = new Error("Invalid Razorpay webhook signature.");
     error.statusCode = 401;
     throw error;
   }
-  const payload = JSON.parse(rawBody.toString("utf8"));
+  let payload;
+  try {
+    payload = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    throw Object.assign(new Error("Razorpay webhook body is not valid JSON."), { statusCode: 400 });
+  }
+  if (!payload || typeof payload !== "object" || typeof payload.event !== "string") {
+    throw Object.assign(new Error("Razorpay webhook event is missing."), { statusCode: 400 });
+  }
   const subscriptionEntity = payload.payload?.subscription?.entity || null;
   const paymentEntity = payload.payload?.payment?.entity || null;
   const subscriptionId = String(subscriptionEntity?.id || paymentEntity?.subscription_id || "");
-  const eventId = getWebhookEventId(payload, rawBody, providerEventId);
-  const existing = await getNamedRecord("RAZORPAY", "RAZORPAY_EVENT", eventId);
-  if (existing) return { duplicate: true };
+  const eventId = webhookEventKey(rawBody);
+  const receivedAt = new Date().toISOString();
+  const safeProviderEventId = typeof providerEventId === "string" && /^[A-Za-z0-9._:-]{1,180}$/.test(providerEventId)
+    ? providerEventId
+    : undefined;
+  const created = await persistence.createNamedRecordIfAbsent("RAZORPAY", "RAZORPAY_EVENT", eventId, {
+    eventId,
+    providerEventId: safeProviderEventId,
+    event: payload.event,
+    subscriptionId,
+    status: "processing",
+    receivedAt
+  });
+  if (!created) {
+    const existing = await persistence.getNamedRecord("RAZORPAY", "RAZORPAY_EVENT", eventId);
+    if (existing?.status === "processed") return { duplicate: true };
+  }
 
-  const mapping = subscriptionId ? await getNamedRecord("RAZORPAY", "RAZORPAY_SUB", subscriptionId) : null;
-  const tenantId = String(subscriptionEntity?.notes?.tenantId || paymentEntity?.notes?.tenantId || mapping?.tenantId || "");
+  const mapping = subscriptionId ? await persistence.getNamedRecord("RAZORPAY", "RAZORPAY_SUB", subscriptionId) : null;
+  const notesTenantId = String(subscriptionEntity?.notes?.tenantId || paymentEntity?.notes?.tenantId || "");
+  const tenantId = String(mapping?.tenantId || notesTenantId);
+  if (mapping?.tenantId && notesTenantId && mapping.tenantId !== notesTenantId) {
+    throw Object.assign(new Error("Razorpay subscription workspace mapping does not match the signed event."), { statusCode: 400 });
+  }
+  if (subscriptionId && (!tenantId || !/^[A-Za-z0-9_-]{1,128}$/.test(tenantId))) {
+    throw Object.assign(new Error("Razorpay subscription is not mapped to a customer workspace."), { statusCode: 503 });
+  }
   if (tenantId && /^[A-Za-z0-9_-]{1,128}$/.test(tenantId)) {
-    const current = await getNamedRecord(tenantId, "SUBSCRIPTION", "current");
-    const planId = String(subscriptionEntity?.notes?.planId || paymentEntity?.notes?.planId || current?.planId || "");
+    const current = await persistence.getNamedRecord(tenantId, "SUBSCRIPTION", "current");
+    const planId = String(mapping?.planId || current?.planId || subscriptionEntity?.notes?.planId || paymentEntity?.notes?.planId || "");
     const plan = planId ? getPlan(planId) : null;
     const event = String(payload.event || "");
     const statusMap = {
@@ -185,12 +240,13 @@ async function processVerifiedWebhook(rawBody, signature, providerEventId) {
       "subscription.cancelled": "cancelled",
       "subscription.completed": "cancelled",
       "subscription.paused": "paused",
-      "subscription.resumed": "active"
-      ,"payment.failed": "past_due"
+      "subscription.resumed": "active",
+      "payment.failed": "past_due"
     };
     const status = statusMap[event];
-    if (status || paymentEntity) {
-      await saveNamedRecord(tenantId, "SUBSCRIPTION", "current", {
+    const subscriptionMatches = !subscriptionId || current?.razorpaySubscriptionId === subscriptionId;
+    if (subscriptionMatches && (status || paymentEntity)) {
+      await persistence.saveNamedRecord(tenantId, "SUBSCRIPTION", "current", {
         ...(current || {}),
         ...(plan ? { planId: plan.id, planName: plan.name, messageQuota: plan.monthlyMessageQuota, trialMessageQuota: plan.trialMessageQuota, agentLimit: plan.agentLimit, storageBytes: plan.storageBytes, retentionDays: plan.retentionDays } : {}),
         status: status || current?.status || "pending",
@@ -202,7 +258,7 @@ async function processVerifiedWebhook(rawBody, signature, providerEventId) {
       });
     }
     if (paymentEntity?.id) {
-      await saveNamedRecord(tenantId, "PAYMENT", String(paymentEntity.id), {
+      await persistence.saveNamedRecord(tenantId, "PAYMENT", String(paymentEntity.id), {
         paymentId: paymentEntity.id,
         subscriptionId,
         status: String(paymentEntity.status || ""),
@@ -214,13 +270,16 @@ async function processVerifiedWebhook(rawBody, signature, providerEventId) {
       });
     }
   }
-  await saveNamedRecord("RAZORPAY", "RAZORPAY_EVENT", eventId, {
+  await persistence.saveNamedRecord("RAZORPAY", "RAZORPAY_EVENT", eventId, {
     eventId,
-    event: String(payload.event || ""),
+    providerEventId: safeProviderEventId,
+    event: payload.event,
     subscriptionId,
-    receivedAt: new Date().toISOString()
+    status: "processed",
+    receivedAt,
+    processedAt: new Date().toISOString()
   });
   return { duplicate: false, event: payload.event, payload };
 }
 
-module.exports = { verifySubscriptionCheckout, verifyCheckoutWithRazorpay, verifyWebhookBody, getWebhookEventId, createSubscription, cancelSubscription, processVerifiedWebhook };
+module.exports = { verifySubscriptionCheckout, verifyCheckoutWithRazorpay, verifyWebhookBody, webhookEventKey, createSubscription, cancelSubscription, processVerifiedWebhook };

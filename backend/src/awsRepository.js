@@ -163,6 +163,13 @@ async function saveNamedRecord(ownerId, kind, id, fields, options = {}) {
   return item;
 }
 
+async function createNamedRecordIfAbsent(ownerId, kind, id, fields) {
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new TypeError("Record fields are required.");
+  const PK = ownerPartition(ownerId);
+  const SK = namedRecordSortKey(kind, id);
+  return createRecordIfAbsent({ ...fields, PK, SK, entityType: kind, id });
+}
+
 async function deleteNamedRecord(ownerId, kind, id) {
   const PK = ownerPartition(ownerId);
   const SK = namedRecordSortKey(kind, id);
@@ -184,4 +191,4 @@ async function removeChat(ownerId, chatId) {
   } while (cursor);
 }
 
-module.exports = { ownerPartition, listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, getSetting, saveSetting, updateChatFields, deleteMessageById, listNamedRecords, getNamedRecord, saveNamedRecord, deleteNamedRecord, removeChat };
+module.exports = { ownerPartition, listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, getSetting, saveSetting, updateChatFields, deleteMessageById, listNamedRecords, getNamedRecord, saveNamedRecord, createNamedRecordIfAbsent, deleteNamedRecord, removeChat };

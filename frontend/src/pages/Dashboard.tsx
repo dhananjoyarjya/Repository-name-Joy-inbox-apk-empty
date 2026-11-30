@@ -43,7 +43,7 @@ import {
   X,
 } from "lucide-react";
 import { MotionConfig, motion } from "framer-motion";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import MessageMedia from "../components/MessageMedia";
 import ContactsPanel from "../components/ContactsPanel";
 import { useAuth } from "../context/AuthContext";
@@ -79,6 +79,7 @@ import { mergeChatMessages } from "../services/messageReconciliation";
 import QuickReplies from "../components/QuickReplies";
 import ConversationWorkspace from "../components/ConversationWorkspace";
 import TemplateComposer from "../components/TemplateComposer";
+import WhatsAppSignup from "../components/WhatsAppSignup";
 import AnalyticsPanel from "../components/AnalyticsPanel";
 import AutomationPanel from "../components/AutomationPanel";
 import TeamPanel from "../components/TeamPanel";
@@ -1820,6 +1821,12 @@ export default function Dashboard() {
             ))}
           </nav>
           <div className="rail-account">
+            {user?.uid === import.meta.env.VITE_COGNITO_OWNER_SUB && (
+              <Link className="rail-button" to="/admin/customers" aria-label="Customer access" title="Customer access">
+                <UsersRound size={20} />
+                <span>Customer access</span>
+              </Link>
+            )}
             <button type="button" className="rail-button" onClick={handleLogout} aria-label="Sign out" title="Sign out">
               <LogOut size={20} />
               <span>Sign out</span>
@@ -1974,6 +1981,7 @@ export default function Dashboard() {
                 </div>
                 <p className="helper-text">Enable push notifications to receive new incoming WhatsApp text messages while Joy Inbox is in the background. Browser and Android notification settings control sound.</p>
                 {notificationError && <p className="contacts-error" role="alert">{notificationError}</p>}
+                <WhatsAppSignup />
                 <p className="settings-section-title">Connection</p>
                 <button type="button" className="connection-check-button" onClick={checkConnection} disabled={checkingConnection}>
                   {checkingConnection ? <Loader2 className="spin" size={16} /> : <RefreshCw size={16} />}

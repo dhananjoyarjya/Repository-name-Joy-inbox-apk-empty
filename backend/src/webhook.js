@@ -3,24 +3,11 @@ const crypto = require("crypto");
 const { verifyMetaSignature, getRawBody } = require("./security");
 const { normalizePhoneNumber, sendWhatsAppText } = require("./whatsapp");
 const { downloadWhatsAppMedia } = require("./media");
-const { OWNER_SUB } = require("./owner");
+const { OWNER_SUB, isLegacyOwnerWorkspace } = require("./owner");
 const { getChat, findMessage, saveChat, saveMessage, saveMessageIfAbsent, getDeletedChat, updateMessageById, updateChatFields, getSetting, getNamedRecord, saveNamedRecord, listNamedRecords, claimSendRequest, updateSendRequest } = require("./awsRepository");
 const { sendIncomingTextNotification } = require("./push");
 const { getTenantByPhoneNumberId, getTenantWhatsAppCredentials } = require("./whatsappConnections");
 const { reserveOutboundMessage } = require("./subscription");
-
-async function reserveWebhookOutboundMessage(tenantId) {
-  return tenantId === OWNER_SUB ? null : reserveOutboundMessage(tenantId);
-}
-
-async function releaseWebhookQuota(reservation, operation) {
-  if (!reservation) return;
-  try {
-    await reservation.release();
-  } catch (error) {
-    console.error(`${operation} quota refund failed:`, error);
-  }
-}
 
 function getVerifyToken() {
   return (
@@ -166,8 +153,8 @@ async function maybeSendGreeting(tenantId, phone, inboundMessage) {
   let quotaReservation = null;
   let sendAttempted = false;
   try {
-    quotaReservation = await reserveWebhookOutboundMessage(tenantId);
-    const credentials = await getTenantWhatsAppCredentials(tenantId);
+    quotaReservation = await reserveAutomationOutboundMessage(tenantId);
+    const credentials = await getAutomationCredentials(tenantId);
     sendAttempted = true;
     const result = await sendWhatsAppText(phone, greetingText, null, credentials);
     const timestamp = new Date();
@@ -175,12 +162,20 @@ async function maybeSendGreeting(tenantId, phone, inboundMessage) {
     await saveChat(tenantId, phone, { greetingStatus: "sent", greetingSentAt: timestamp.toISOString(), greetingLastError: null, lastMessage: greetingText, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
   } catch (error) {
     if (quotaReservation && (!sendAttempted || error?.definitive)) {
-      await releaseWebhookQuota(quotaReservation, "Greeting");
+      await quotaReservation.release().catch((releaseError) => console.error("Greeting quota refund failed:", releaseError));
     }
     const message = String(error?.message || "Greeting could not be sent.").slice(0, 300);
     console.error("Greeting send failed:", message);
     await saveChat(tenantId, phone, { greetingStatus: "failed", greetingLastError: message, greetingFailedAt: new Date().toISOString() });
   }
+}
+
+async function reserveAutomationOutboundMessage(tenantId) {
+  return isLegacyOwnerWorkspace(tenantId) ? null : reserveOutboundMessage(tenantId);
+}
+
+async function getAutomationCredentials(tenantId) {
+  return isLegacyOwnerWorkspace(tenantId) ? undefined : getTenantWhatsAppCredentials(tenantId);
 }
 
 
@@ -220,39 +215,31 @@ async function runIncomingAutomations(tenantId, phone, inboundMessage) {
       const claim = await claimSendRequest(tenantId, phone, clientMessageId, payloadHash);
       if (claim.state !== "claimed") continue;
       let quotaReservation = null;
-      let credentials;
+      let sendAttempted = false;
       try {
-        quotaReservation = await reserveWebhookOutboundMessage(tenantId);
-        credentials = await getTenantWhatsAppCredentials(tenantId);
+        quotaReservation = await reserveAutomationOutboundMessage(tenantId);
+        const credentials = await getAutomationCredentials(tenantId);
+        sendAttempted = true;
+        const result = await sendWhatsAppText(phone, action.text.trim(), null, credentials);
+        const timestamp = new Date();
+        await saveMessage(tenantId, phone, {
+          messageId: result.messageId, clientMessageId, direction: "outgoing", type: "text",
+          text: action.text.trim(), timestamp, status: "sent", source: "automation", sender: "owner"
+        });
+        await saveChat(tenantId, phone, {
+          customerPhone: phone, lastMessage: action.text.trim(), lastMessageAt: timestamp.toISOString(),
+          lastMessageDirection: "outgoing"
+        });
+        await updateSendRequest(tenantId, phone, clientMessageId, { status: "completed", messageId: result.messageId });
       } catch (error) {
-        await releaseWebhookQuota(quotaReservation, "Automation");
-        await updateSendRequest(tenantId, phone, clientMessageId, { status: "failed", error: String(error.message || "Automation send failed.").slice(0, 300) });
-        console.error("Automation send failed:", error);
-        continue;
-      }
-
-      let result;
-      try {
-        result = await sendWhatsAppText(phone, action.text.trim(), null, credentials);
-      } catch (error) {
-        if (error?.definitive) {
-          await releaseWebhookQuota(quotaReservation, "Automation");
+        if (quotaReservation && (!sendAttempted || error?.definitive)) {
+          await quotaReservation.release().catch((releaseError) => console.error("Automation quota refund failed:", releaseError));
+        }
+        if (!sendAttempted || error?.definitive) {
           await updateSendRequest(tenantId, phone, clientMessageId, { status: "failed", error: String(error.message || "Automation send failed.").slice(0, 300) });
         }
         console.error("Automation send failed:", error);
-        continue;
       }
-
-      const timestamp = new Date();
-      await saveMessage(tenantId, phone, {
-        messageId: result.messageId, clientMessageId, direction: "outgoing", type: "text",
-        text: action.text.trim(), timestamp, status: "sent", source: "automation", sender: "owner"
-      });
-      await saveChat(tenantId, phone, {
-        customerPhone: phone, lastMessage: action.text.trim(), lastMessageAt: timestamp.toISOString(),
-        lastMessageDirection: "outgoing"
-      });
-      await updateSendRequest(tenantId, phone, clientMessageId, { status: "completed", messageId: result.messageId });
     }
   }
 }
@@ -269,19 +256,28 @@ async function updateMessageStatus(tenantId, status) {
   await updateMessageById(tenantId, recipient, messageId, { status: nextStatus, statusUpdatedAt: new Date().toISOString() });
 }
 
+function resolveWebhookTenantId(phoneNumberId, mappedTenantId) {
+  if (mappedTenantId !== null && mappedTenantId !== undefined) {
+    return typeof mappedTenantId === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(mappedTenantId)
+      ? mappedTenantId
+      : null;
+  }
+  if (process.env.PHONE_NUMBER_ID && phoneNumberId === process.env.PHONE_NUMBER_ID) {
+    return process.env.COGNITO_OWNER_SUB || OWNER_SUB;
+  }
+  return null;
+}
+
 async function processWebhookPayload(payload) {
   for (const entry of payload.entry || []) {
     for (const change of entry.changes || []) {
       const value = change.value || {};
       const phoneNumberId = String(value.metadata?.phone_number_id || "");
-      let tenantId = await getTenantByPhoneNumberId(phoneNumberId);
-      if (!tenantId) {
-        if (process.env.PHONE_NUMBER_ID && phoneNumberId === process.env.PHONE_NUMBER_ID) {
-          tenantId = process.env.COGNITO_OWNER_SUB || OWNER_SUB;
-        } else {
-          continue;
-        }
-      }
+      const tenantId = resolveWebhookTenantId(
+        phoneNumberId,
+        await getTenantByPhoneNumberId(phoneNumberId)
+      );
+      if (!tenantId) continue;
 
       const contacts = value.contacts || [];
       const messages = value.messages || [];
@@ -394,6 +390,7 @@ async function receiveWebhook(event) {
 module.exports = {
   verifyWebhook,
   receiveWebhook,
+  resolveWebhookTenantId,
   runIncomingAutomations,
-  maybeSendGreeting
+  reserveAutomationOutboundMessage
 };

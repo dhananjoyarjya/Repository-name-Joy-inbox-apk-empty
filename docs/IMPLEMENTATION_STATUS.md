@@ -1,39 +1,36 @@
 # Implementation Status
 
-## Implemented in source
+## Implemented in the current worktree
 
-- Cognito customer signup/login and tenant-scoped DynamoDB workspace data.
-- S3-backed customer media using tenant prefixes and five-minute signed URLs.
-- Copy-only legacy Firebase Storage migration, with conditional S3 writes that preserve existing target objects.
-- Platform-owner-only admin customer search and Free Pro lifetime/time-limited grant/revoke controls.
-- Customer-facing Meta Embedded Signup connected to tenant-specific backend credentials.
-- Razorpay subscription create/cancel routes, HMAC checkout signature verification, provider API verification, and signed webhook processing.
-- Tenant-specific connections, media, webhook routing, and quota enforcement for direct and webhook-automated outbound messages.
-- AWS environment/IAM and owner cutover documentation.
+- Platform-owner customer search and lifetime or time-limited Free Pro grants/revocation. Both the UI and backend restrict operations to the configured authenticated platform-owner subject.
+- Customer-facing Meta Embedded Signup, registration-PIN flow, tenant connection display, per-tenant Secrets Manager token storage, and phone-number-to-tenant webhook mapping.
+- Customer media writes to the configured AWS S3 bucket using tenant-prefixed keys. The migration copies/rekeys media without deleting Firebase/S3 source objects.
+- Razorpay subscription creation/cancellation, checkout HMAC and captured-payment verification, raw-body webhook signature verification, deduplication/retry handling, and tenant subscription/payment updates.
+- Tenant-bound DynamoDB access, outbound WhatsApp credentials, webhook routing, and signed media-read checks, with focused tests added for those boundaries.
+- AWS environment/IAM proposals and architecture/audit documentation. These are preparation only, not live account configuration.
 
-## Local validation (2026-11-30)
+## Local verification completed
 
-- Backend: `npm test` passed **39/39** tests, including admin authorization/search, route dispatch, Razorpay provider/checkout/webhook flows, media isolation, and webhook automation quota tests.
-- Frontend: `npm test` passed **3/3** tests.
-- Frontend production build: `npm run build` passed TypeScript and Vite production compilation using repository example public values; Meta app/config IDs were deliberately left unset. `frontend/dist/` is local build output only, and candidate values were not verified against live Cloudflare/Cognito/AWS resources.
-- Dependency audits: `npm audit --omit=dev` reported **0 vulnerabilities** for frontend and backend. Backend audit warned that local Node.js `24.22.2` differs from the declared Lambda target `22.x`.
-- Lambda package: `joy-inbox-lambda-latest.zip` was generated locally for review; it has not been uploaded.
-- Local protected-route smoke test dispatched authenticated routes to their expected authentication checks.
-- Anonymous GETs to the repository-recorded Function URL returned HTTP 403 `AccessDeniedException` before reaching application routes. The Function URL responded, but deployed route behavior/auth mode could not be verified.
-- `git diff --check` passed.
+- Backend: 39 tests pass, including mocked Razorpay create/cancel/checkout/webhook, webhook tenant routing, tenant WhatsApp text/media/template credential routing, automated-reply quota enforcement, admin entitlement authorization, owner media fallback, and S3 prefix rejection.
+- Frontend: 3 tests pass.
+- Frontend TypeScript production build: `tsc -b` and Vite production build pass.
+- Backend and frontend `npm audit`: zero reported vulnerabilities after adding a backend lockfile from the unchanged dependency manifest.
+- Lambda package: prepared separately from the existing root ZIP; archive integrity check passed.
+- `git diff --check`: passed.
 
-## Not equivalent to live verification
+Local test mocks and a static build do not prove live Cognito, AWS, Meta, Razorpay, WhatsApp, FCM, or S3 behavior. The validation environment used Node.js 24.22.2 although the Lambda target is Node.js 22.x.
 
-The following require owner-controlled resources/credentials and were not claimed as completed:
+## Blocked on owner action / not live verified
 
-- AWS account/resource, Lambda environment, execution-role, S3 bucket policy/content/lifecycle, Function URL auth mode, and deployed route verification.
-- Customer Meta Embedded Signup and tenant WhatsApp send/receive smoke tests.
-- Razorpay test Checkout, valid signature against provider, webhook delivery/replay, and all merchant-created plan IDs.
-- Firebase-to-S3 migration dry-run/apply and real-object preservation checks.
-- Cloudflare deployment/build configuration verification against the live Pages project; the local build is not ready to deploy until actual public variables are verified.
-- Android background/locked-screen FCM delivery.
-- Production deployment or production message/payment tests.
+- AWS CLI/credentials were unavailable. The five read-only unauthenticated probes of `/status`, `/subscription`, `/chats`, `/whatsapp/connection`, and `/webhook` returned AWS `403 Forbidden`, so the Function URL's live authorization/resource policy and Lambda route execution could not be verified. No URL change was made.
+- S3 account/bucket existence, privacy, encryption, versioning, lifecycle/retention, IAM permissions, and live media operations remain unverified.
+- Meta Embedded Signup needs the owner's actual Meta App ID, Embedded Signup configuration ID, supported Graph API version, webhook configuration, and test WABA. Live signup/tenant connections were not performed.
+- Razorpay needs owner-provided test keys, webhook secret, merchant-created monthly plan IDs, and a test merchant account. No real checkout or provider webhook was run.
+- No production Lambda or Cloudflare deployment was performed. The source-built Cloudflare assets use only whatever public environment values were available to the local build; they are not deployed.
+- The exact AWS resource account ID is needed to finalize the IAM policy ARNs. Existing role policies must be reviewed before attaching any proposal.
 
-Owner must provide/verify actual Meta and Razorpay configuration; no IDs or secrets were fabricated. See [`AWS_CONFIGURATION.md`](./AWS_CONFIGURATION.md), [`ENVIRONMENT_VARIABLES.md`](./ENVIRONMENT_VARIABLES.md), and [`DEPLOYMENT_RUNBOOK.md`](./DEPLOYMENT_RUNBOOK.md).
+## Commit and worktree state
 
-A successful local build or package does not mean Joy Inbox is fully complete or deployed. Do not deploy until the owner resolves the blockers above and approves the deployment separately.
+- Base/latest existing commit: `a4033ba` (`Harden tenant billing and media boundaries`).
+- No new commit was created. Application/documentation changes remain uncommitted in the worktree.
+- An existing root `package-lock.json` modification was present at task start and has not been intentionally changed. `backend/package-lock.json` was added to make dependency auditing/release resolution reproducible.

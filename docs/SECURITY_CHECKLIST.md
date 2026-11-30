@@ -1,27 +1,28 @@
 # Security Checklist
 
-## Source-level controls
+## Source review and local tests
 
-- [x] Cognito bearer token verification; tenant ID comes from the verified `sub`.
-- [x] DynamoDB tenant partitioning and server-side API access.
-- [x] New S3 media uses tenant-scoped keys; reads resolve the message in the authenticated tenant partition.
-- [x] Meta webhook HMAC verification.
-- [x] Razorpay checkout HMAC verification and raw-body webhook HMAC verification.
-- [x] Razorpay webhook deduplication distinguishes recurring payment IDs and records completion after processing.
-- [x] Admin search and entitlement mutation APIs enforce platform-owner authorization server-side.
-- [x] Tenant WhatsApp credentials stored under per-tenant Secrets Manager names.
-- [x] Legacy media migration retains source data and conditionally avoids overwriting S3 destination objects.
-- [ ] Run/test S3 migration with real source/destination data; inspect copy counts and sample objects.
+- [x] Cognito ID-token verification; workspace identity is derived from verified claims.
+- [x] Platform-owner grant/revoke/search authorization is checked server-side as well as in the UI.
+- [x] DynamoDB repository operations use the authenticated owner's partition.
+- [x] Customer S3 media uses tenant-prefixed object keys; customer reads reject legacy and cross-tenant keys.
+- [x] Meta incoming webhook signature verification uses the raw request body.
+- [x] Incoming webhook phone-number mapping selects the tenant; unknown phone IDs are ignored, with exact-match legacy owner fallback only.
+- [x] Customer outbound text, media, template, greeting, and automation calls use tenant WhatsApp credentials and subscription quota in source; focused routing/quota tests pass.
+- [x] Razorpay checkout and webhook HMAC checks, captured-payment verification, idempotency/retry, and tenant subscription mapping have mocked tests.
+- [x] Backend tests: 39 passed; frontend tests: 3 passed.
+- [x] Frontend build/type check passed.
+- [x] Backend and frontend dependency audits reported zero vulnerabilities.
 
-## Owner-controlled deployment validation
+## Live controls still requiring the owner
 
-- [ ] Verify live Lambda env, role policy, DynamoDB table, S3 bucket privacy/encryption, and CloudWatch logging.
-- [ ] Confirm S3 retention/lifecycle policy and preserve existing objects.
-- [ ] Verify the existing Lambda Function URL and required live route responses without changing the URL.
-- [ ] Run cross-tenant API, webhook, signed-media, outbound-message, and subscription-entitlement tests against an approved non-production setup.
-- [ ] Test Meta Embedded Signup with the actual Meta app/config and two distinct tenant connections.
-- [ ] Test Razorpay with actual test-mode key/plan IDs, payment verification, webhook delivery, duplicate replay, and recurring charges.
-- [ ] Verify Cloudflare's deployed public variables and Cognito callback/sign-out origins.
-- [ ] Verify Android background/locked-screen FCM delivery.
+- [ ] Confirm the Lambda Function URL authorization type/resource policy. Read-only unauthenticated route probes returned AWS `403 Forbidden`; the routes were not reached or verified.
+- [ ] Verify the actual AWS account, role attachments, DynamoDB table, S3 bucket privacy/encryption/versioning/lifecycle, and tenant object access.
+- [ ] Apply reviewed least-privilege IAM. The proposal includes DynamoDB `Scan` because platform-owner customer search uses it.
+- [ ] Supply and verify Meta App/config IDs, Graph API version, test WABA, webhook settings, and tenant-specific connection behavior.
+- [ ] Supply Razorpay test credentials, actual merchant-created plan IDs, and webhook configuration; run test checkout and signed provider webhook.
+- [ ] Run authenticated cross-tenant API, inbound webhook, media, entitlement, and outbound-message checks against an approved non-production AWS environment.
+- [ ] Verify FCM delivery and Android background behavior if FCM remains enabled.
+- [ ] Set and approve S3 retention/lifecycle requirements before production use.
 
-Never log or expose access tokens, webhook secrets, Razorpay secrets, Cognito refresh tokens, private keys, payment payloads, or private media.
+Never log or expose access tokens, webhook secrets, Razorpay secrets, Cognito refresh tokens, or private media payloads. Do not deploy production or change the existing Function URL without explicit owner approval.

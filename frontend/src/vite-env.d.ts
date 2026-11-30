@@ -1,21 +1,23 @@
 /// <reference types="vite/client" />
 
 declare global {
-  interface MetaFacebookSdk {
-    init: (options: {
-      appId: string;
-      cookie: boolean;
-      xfbml: boolean;
-      version: string;
-    }) => void;
-    login: (
-      callback: (response: { authResponse?: { code?: string } | null }) => void,
-      options: Record<string, unknown>
-    ) => void;
-  }
-
   interface Window {
-    FB?: MetaFacebookSdk;
+    FB?: {
+      init: (options: { appId: string; xfbml: boolean; version: string }) => void;
+      login: (
+        callback: (response: { authResponse?: { code?: string }; status?: string }) => void,
+        options: {
+          config_id: string;
+          response_type: "code";
+          override_default_response_type: true;
+          extras: {
+            setup: Record<string, never>;
+            feature: "whatsapp_embedded_signup";
+            sessionInfoVersion: number;
+          };
+        }
+      ) => void;
+    };
     fbAsyncInit?: () => void;
     Razorpay?: new (options: {
       key: string;

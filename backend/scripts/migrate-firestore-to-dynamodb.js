@@ -1,8 +1,8 @@
 const { DynamoDBClient } = require("@aws-sdk/client-dynamodb");
-const { DynamoDBDocumentClient, PutCommand } = require("@aws-sdk/lib-dynamodb");
+const { DynamoDBDocumentClient, PutCommand, UpdateCommand } = require("@aws-sdk/lib-dynamodb");
 const { getDb, getFirebaseAdmin } = require("../src/firebase");
 const { getStorage } = require("firebase-admin/storage");
-const { putMediaObjectIfAbsent } = require("../src/awsStorage");
+const { putMediaObject, mediaObjectExists, copyMediaObject } = require("../src/awsStorage");
 const { OWNER_UID, OWNER_SUB } = require("../src/owner");
 
 const REGION = process.env.AWS_REGION || "ap-south-1";
@@ -12,7 +12,7 @@ const APPLY = process.argv.includes("--apply");
 const dynamo = DynamoDBDocumentClient.from(new DynamoDBClient({ region: REGION }), {
   marshallOptions: { removeUndefinedValues: true },
 });
-const counts = { scanned: 0, copied: 0, alreadyPresent: 0, skipped: 0, mediaFound: 0, mediaCopied: 0, mediaAlreadyPresent: 0, mediaMissing: 0 };
+const counts = { scanned: 0, copied: 0, alreadyPresent: 0, skipped: 0, mediaFound: 0, mediaCopied: 0, mediaMissing: 0 };
 
 function asDate(value, fallback = new Date()) {
   if (value && typeof value.toDate === "function") return value.toDate();
@@ -62,6 +62,20 @@ async function put(item) {
   }
 }
 
+async function updateMessageMediaPath(chatId, timestamp, messageId, mediaStoragePath) {
+  if (!APPLY) return;
+  await dynamo.send(new UpdateCommand({
+    TableName: TABLE_NAME,
+    Key: {
+      PK,
+      SK: "MESSAGE#" + chatId + "#" + timestamp.toISOString() + "#" + messageId
+    },
+    UpdateExpression: "SET #mediaStoragePath = :mediaStoragePath",
+    ExpressionAttributeNames: { "#mediaStoragePath": "mediaStoragePath" },
+    ExpressionAttributeValues: { ":mediaStoragePath": mediaStoragePath }
+  }));
+}
+
 async function migrateChats(db, storageBucket) {
   const chats = await db.collection("chats").get();
   for (const chatDoc of chats.docs) {
@@ -76,8 +90,39 @@ async function migrateChats(db, storageBucket) {
       const messageId = safeMessageId(message.messageId || messageDoc.id);
       if (!messageId) { counts.skipped += 1; continue; }
       const timestamp = asDate(message.timestamp, messageDoc.createTime?.toDate?.() || new Date());
+      let mediaStoragePath = message.mediaStoragePath;
+      if (typeof mediaStoragePath === "string" && /^messages\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(mediaStoragePath)) {
+        const mediaMessageId = String(message.messageId || messageDoc.id).replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 180);
+        const destinationKey = `tenants/${OWNER_SUB}/messages/${id}/${mediaMessageId}`;
+        const legacyFile = storageBucket.file(mediaStoragePath);
+        const [firebaseObjectExists] = await legacyFile.exists();
+        if (firebaseObjectExists) counts.mediaFound += 1;
+        if (APPLY) {
+          if (await mediaObjectExists(destinationKey)) {
+            mediaStoragePath = destinationKey;
+            counts.alreadyPresent += 1;
+          } else if (await mediaObjectExists(mediaStoragePath)) {
+            await copyMediaObject(mediaStoragePath, destinationKey);
+            mediaStoragePath = destinationKey;
+            counts.mediaCopied += 1;
+          } else if (firebaseObjectExists) {
+            const [[buffer], [metadata]] = await Promise.all([legacyFile.download(), legacyFile.getMetadata()]);
+            await putMediaObject({
+              key: destinationKey,
+              buffer,
+              contentType: metadata.contentType || message.mediaMimeType || "application/octet-stream",
+              filename: metadata.metadata?.originalName || message.mediaFilename || "attachment",
+            });
+            mediaStoragePath = destinationKey;
+            counts.mediaCopied += 1;
+          } else {
+            counts.mediaMissing += 1;
+          }
+        }
+      }
       await put({
         ...message,
+        ...(mediaStoragePath !== message.mediaStoragePath ? { mediaStoragePath } : {}),
         PK,
         SK: "MESSAGE#" + id + "#" + timestamp.toISOString() + "#" + messageId,
         entityType: "MESSAGE",
@@ -85,27 +130,7 @@ async function migrateChats(db, storageBucket) {
         messageId,
         timestamp: timestamp.toISOString(),
       });
-
-      if (typeof message.mediaStoragePath === "string" && /^messages\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(message.mediaStoragePath)) {
-        const legacyFile = storageBucket.file(message.mediaStoragePath);
-        const [exists] = await legacyFile.exists();
-        if (exists) {
-          counts.mediaFound += 1;
-          if (APPLY) {
-            const [[buffer], [metadata]] = await Promise.all([legacyFile.download(), legacyFile.getMetadata()]);
-            const copied = await putMediaObjectIfAbsent({
-              key: message.mediaStoragePath,
-              buffer,
-              contentType: metadata.contentType || message.mediaMimeType || "application/octet-stream",
-              filename: metadata.metadata?.originalName || message.mediaFilename || "attachment",
-            });
-            if (copied.created) counts.mediaCopied += 1;
-            else counts.mediaAlreadyPresent += 1;
-          }
-        } else {
-          counts.mediaMissing += 1;
-        }
-      }
+      if (mediaStoragePath !== message.mediaStoragePath) await updateMessageMediaPath(id, timestamp, messageId, mediaStoragePath);
     }
 
     const requests = await chatDoc.ref.collection("sendRequests").get();
@@ -160,8 +185,8 @@ async function migrateDeletedChats(db) {
 async function main() {
   if (PK === "OWNER#" + OWNER_UID) throw new Error("The source and target owner IDs must differ.");
   getFirebaseAdmin();
-  const bucketName = process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET;
-  if (!bucketName) throw new Error("FIREBASE_STORAGE_BUCKET is required to migrate legacy media.");
+  const bucketName = process.env.LEGACY_FIREBASE_STORAGE_BUCKET;
+  if (!bucketName) throw new Error("LEGACY_FIREBASE_STORAGE_BUCKET is required to migrate legacy media.");
   const storageBucket = getStorage().bucket(bucketName);
   const db = getDb();
   await migrateChats(db, storageBucket);

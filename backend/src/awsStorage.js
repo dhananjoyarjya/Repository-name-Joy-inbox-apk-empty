@@ -4,13 +4,15 @@ const {
   GetCommand,
   PutCommand,
   QueryCommand,
+  ScanCommand,
   DeleteCommand,
   UpdateCommand,
-  ScanCommand,
 } = require("@aws-sdk/lib-dynamodb");
 const {
   S3Client,
   PutObjectCommand,
+  HeadObjectCommand,
+  CopyObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
 } = require("@aws-sdk/client-s3");
@@ -210,6 +212,35 @@ async function deleteMediaObject(key) {
   await s3Client.send(new DeleteObjectCommand({ Bucket: MEDIA_BUCKET, Key: key }));
 }
 
+async function mediaObjectExists(key) {
+  if (typeof key !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key)) {
+    throw new TypeError("A valid media object key is required.");
+  }
+  try {
+    await s3Client.send(new HeadObjectCommand({ Bucket: MEDIA_BUCKET, Key: key }));
+    return true;
+  } catch (error) {
+    if (error.name === "NotFound" || error.name === "NoSuchKey" || error.$metadata?.httpStatusCode === 404) return false;
+    throw error;
+  }
+}
+
+async function copyMediaObject(sourceKey, destinationKey) {
+  const validKey = /^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/;
+  if (typeof sourceKey !== "string" || !validKey.test(sourceKey) ||
+      typeof destinationKey !== "string" || !validKey.test(destinationKey) ||
+      sourceKey === destinationKey) {
+    throw new TypeError("Valid, distinct media object keys are required.");
+  }
+  const copySource = `${MEDIA_BUCKET}/${sourceKey.split("/").map(encodeURIComponent).join("/")}`;
+  await s3Client.send(new CopyObjectCommand({
+    Bucket: MEDIA_BUCKET,
+    Key: destinationKey,
+    CopySource: copySource,
+    MetadataDirective: "COPY"
+  }));
+}
+
 module.exports = {
   getRecord,
   putRecord,
@@ -224,4 +255,6 @@ module.exports = {
   putMediaObject,
   putMediaObjectIfAbsent,
   deleteMediaObject,
+  mediaObjectExists,
+  copyMediaObject
 };

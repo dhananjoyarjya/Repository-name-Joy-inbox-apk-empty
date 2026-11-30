@@ -9,19 +9,18 @@ JOY INBOX is a private WhatsApp Cloud API customer-support inbox.
 - TypeScript
 - Vite
 - Tailwind CSS
-- Amazon Cognito Hosted UI (Authorization Code + PKCE)
-- Firebase Cloud Messaging (push delivery only)
+- Amazon Cognito Hosted UI
+- Firebase Cloud Messaging (push notifications only)
 - Lucide Icons
 
 ### Backend
 - Node.js 22
 - AWS Lambda
-- Amazon Cognito ID token verification
 - Amazon DynamoDB
-- Amazon S3
+- Amazon S3 (`joy-inbox-business-media-2026`)
 - AWS Secrets Manager
 - WhatsApp Cloud API
-- Firebase Admin SDK (FCM and one-time legacy data migration only)
+- Firebase Admin SDK for FCM delivery and legacy-data migration only
 
 ## Features
 
@@ -33,7 +32,10 @@ JOY INBOX is a private WhatsApp Cloud API customer-support inbox.
 - Saved Quick Replies
 - Quick Reply search
 - Slash shortcut in the message composer
-- Tenant-scoped DynamoDB access through authenticated backend APIs
+- Cognito-authenticated, tenant-isolated DynamoDB access
+- Customer-owned Meta Embedded Signup with tenant-specific WhatsApp credentials
+- Customer subscription/trial entitlement APIs and Razorpay checkout integration (provider setup and live verification pending)
+- Platform-owner customer search and lifetime or time-limited Free Pro access controls
 - Persistent pin, archive, restore, and mark-as-read actions
 - Long-press and multi-select chat deletion
 - Long-press/right-click message actions, reply, text copy/forward, message pinning, and owner-only message deletion
@@ -41,7 +43,7 @@ JOY INBOX is a private WhatsApp Cloud API customer-support inbox.
 - Chat filters, paged chat/message history, and per-conversation search
 - Owner-managed contacts, plus WhatsApp contact names received in webhook payloads
 - Incoming and outgoing images, video, audio, and supported documents
-- Tenant-scoped Amazon S3 media and five-minute signed object URLs
+- Authenticated media retrieval through five-minute signed object URLs
 - First-inbound greeting with duplicate protection and service-window checks
 - Live backend diagnostics for WhatsApp, DynamoDB, and S3 configuration
 - Light, dark, and system appearance preferences
@@ -49,15 +51,15 @@ JOY INBOX is a private WhatsApp Cloud API customer-support inbox.
 
 ## Current integration scope
 
-Text, images, video, audio files, and supported documents use the official Cloud API. Client uploads are limited to 3 MiB to fit the configured Lambda request path; incoming media retrieval is capped at 16 MiB. Media types are checked by MIME and content signature on the backend. New media is stored in the private S3 bucket `joy-inbox-business-media-2026` under `tenants/<cognito-sub>/messages/<chat>/<message>`. Authenticated media reads first resolve the message from the caller's DynamoDB tenant partition and then return a five-minute S3 signed URL. Firebase Storage is not used by application media APIs. The one-time legacy migration copies existing Firebase Storage media into S3 without deleting source data and does not overwrite an existing destination object.
+Text, images, video, audio files, and supported documents use the official Cloud API. Client uploads are limited to 3 MiB to fit the configured Lambda request path; incoming media retrieval is capped at 16 MiB. Media types are checked by MIME and content signature on the backend. Customer media is written to the existing AWS S3 bucket `joy-inbox-business-media-2026` under `tenants/<tenantId>/messages/<chatId>/<messageId>`. Authenticated media requests validate that tenant prefix and return five-minute S3 signed URLs. The intended bucket privacy policy and Lambda execution-role permissions still require live AWS verification. Firebase Storage is not part of the runtime media path.
 
-The inbox initially listens to the latest 50 conversations and messages, and loads older pages on demand. Conversation, message, contact, and settings records are stored in DynamoDB under `OWNER#<authenticated-cognito-sub>` and accessed through authenticated Lambda APIs. `/chat-state` persists chat pin, archive, restore, and read-state changes. `/message-state` persists message pins; `/delete-messages` deletes selected messages only from the caller's tenant partition. `/delete-chats` permanently removes selected conversations and their messages; contacts and settings remain untouched. Replies send the selected message reference to the API, which resolves the message's WhatsApp ID and stores a quote snapshot. The inbox renders that snapshot after refresh and can jump to the original message. Forwarding resends text as a new message; media forwarding and a native forwarded marker are not supported. The Cloud API does not expose edit or delete-for-everyone operations, so those actions are unavailable. API credentials and all chat/message writes remain server-only.
+The inbox loads conversations and messages from DynamoDB and loads older pages on demand. Each customer workspace is partitioned by its authenticated Cognito `sub`; API requests derive the tenant from the verified token rather than trusting a client-supplied tenant ID. Chat, message, contact, and settings operations are server-side. Replies retain a quote snapshot and WhatsApp message reference. Forwarding resends text as a new message; media forwarding and a native forwarded marker are not supported. The Cloud API does not expose edit or delete-for-everyone operations.
 
-Push notifications use Firebase Cloud Messaging and Firebase Admin SDK only; authentication, application records, media, and APIs use Cognito and AWS. The signed-in user enables notifications from Settings; permission is never requested automatically. Lambda sends data-only FCM messages only after storing a new incoming WhatsApp text message. Device tokens are stored in the user's DynamoDB partition and are not directly accessible to browser clients. The service worker suppresses a system notification while an app window is visible and routes a clicked notification to the matching conversation. Android/browser settings control notification sound and may suppress it. Delivery is not considered verified until the Android background/locked-screen test below succeeds.
+Push notification support uses Firebase Cloud Messaging only. The owner must enable notifications from Settings; permission is never requested automatically. The Lambda sends data-only FCM messages after a new incoming WhatsApp text message is stored. Device tokens are stored in the authenticated owner's DynamoDB partition; Firebase Authentication, Firestore, and Firebase Storage are not used by the app's runtime data/media paths. The service worker suppresses a system notification while an app window is visible and routes a clicked notification to the matching conversation. Android/browser settings control notification sound and may suppress it. Delivery is not considered verified until the Android background/locked-screen test below succeeds.
 
-Greeting messages send once on the first newly received message in a conversation and only while that inbound message is within WhatsApp's 24-hour customer-service window. An attempted greeting is not automatically retried after an ambiguous API failure, preventing duplicate greetings. Check the conversation warning and backend logs if a greeting fails. This does not implement approved message templates or outbound campaigns.
+Greeting messages send once on the first newly received message in a conversation and only while that inbound message is within WhatsApp's 24-hour customer-service window. An attempted greeting is not automatically retried after an ambiguous API failure, preventing duplicate greetings. Check the conversation warning and backend logs if a greeting fails. Approved WhatsApp template management is separate; outbound campaigns are not implemented.
 
-Automatic media-object retention is not configured. The platform owner must set an S3 lifecycle/retention policy for `joy-inbox-business-media-2026` that meets legal and operational requirements before storing production customer media.
+Automatic media-object retention is not configured. The owner must review and set an S3 lifecycle/retention policy for `joy-inbox-business-media-2026` that meets the business's legal and operational requirements before production use. The migration process copies legacy Firebase Storage objects into tenant-scoped S3 keys and retains the Firebase source objects; do not delete legacy data until migration and live media checks are approved.
 
 ## Project structure
 
@@ -98,6 +100,8 @@ joy-inbox/
 ├── firestore.indexes.json
 ├── .gitignore
 └── README.md
+The checked-in Firebase rules and indexes are legacy migration assets; the current app runtime uses Cognito, DynamoDB, and S3. Firebase remains only for browser push notifications, Firebase Admin FCM delivery, and the explicit one-time legacy migration.
+
 ## Deploy and connect
 
 ### Deploy the backend to AWS Lambda
@@ -107,14 +111,16 @@ From `backend/`, install the production dependency and create a ZIP whose root c
 ```sh
 cd backend
 npm install --omit=dev
-zip -qr ../joy-inbox-lambda-latest.zip index.js src node_modules
+OUT=../joy-inbox-lambda-prepared.zip
+test ! -e "$OUT" || { echo "Refusing to overwrite $OUT"; exit 1; }
+zip -r "$OUT" index.js src node_modules
 ```
 
-Use the existing Lambda function `joy-inbox-api` with Node.js 22 and handler `index.handler`. Do not create a new Function URL or upload the package without owner approval. The existing Function URL recorded in [`docs/AWS_CONFIGURATION.md`](./docs/AWS_CONFIGURATION.md) must remain unchanged. Set `CORS_ORIGINS` to the exact deployed frontend origin.
+In AWS Lambda, use the Node.js 22 runtime and set the handler to `index.handler`. Do not change the existing Function URL. Production Lambda and Cloudflare deployments require the owner's approval.
 
-Configure Lambda environment variables from [`backend/.env.example`](./backend/.env.example) and the detailed inventory in [`docs/ENVIRONMENT_VARIABLES.md`](./docs/ENVIRONMENT_VARIABLES.md). The handler verifies Cognito ID tokens and Meta webhook signatures. Firebase Admin credentials are used for FCM delivery and legacy migration only; they are not used for authentication, application storage, or media.
+The repository documentation describes the Function URL as auth type `NONE`, but read-only unauthenticated probes of its routes returned AWS `403 Forbidden` responses before the Lambda could be confirmed. The live auth type/resource policy therefore needs owner verification; the URL was not changed. In the source, authenticated API routes verify Cognito ID tokens, while Meta and Razorpay webhook routes verify provider signatures. Customer WhatsApp access tokens are stored in tenant-specific AWS Secrets Manager secrets. Other provider secrets are currently read from Lambda environment variables, so use a secure injection process; the code does not resolve secret ARNs at runtime. See the AWS configuration and deployment runbook for exact variable and IAM proposals.
 
-Customer media uses S3 bucket `joy-inbox-business-media-2026`; grant the Lambda role only the required bucket object operations and apply the approved retention policy. The legacy Firebase Storage bucket is needed only if the owner runs the copy-only migration script.
+The Lambda uses Cognito for authentication, DynamoDB table `JoyInboxMessages`, and S3 bucket `joy-inbox-business-media-2026` in `ap-south-1`. The platform owner Cognito `sub`, Meta app and Embedded Signup configuration, Razorpay credentials and merchant-created plan IDs must be supplied by the owner; do not infer or fabricate them. Firebase Admin credentials are needed only if FCM delivery or the one-time legacy data migration is enabled, not for chat storage or customer media.
 
 ### Configure the WhatsApp webhook
 
@@ -124,20 +130,18 @@ Meta's verification request is handled by `GET /webhook`; incoming events are ha
 
 ### Configure the frontend and test
 
-Set the Cognito Hosted UI, owner-sub, Meta public app/config IDs, Firebase Messaging, and API URL values from [`frontend/.env.example`](./frontend/.env.example). `VITE_API_BASE_URL` must be the existing Lambda Function URL without a route suffix. Configure the Cognito app client's callback/sign-out origins to the deployed frontend origin and set that same origin in Lambda's `CORS_ORIGINS`. Build and deploy only after owner approval.
+Set frontend values from `frontend/.env.example`, including `VITE_API_BASE_URL` as the unchanged Lambda Function URL without a path suffix. Configure the Cognito callback/sign-out origins to match the deployed frontend and set the matching origin in Lambda's `CORS_ORIGINS`. Sign in with the Cognito platform-owner account for owner-only customer-access management.
 
-The Admin Customers entry is shown only when the authenticated Cognito `sub` matches `VITE_COGNITO_OWNER_SUB`; the backend independently checks platform-owner identity on customer search and entitlement mutation routes. Meta Embedded Signup requires the real app ID and Embedded Signup configuration ID from the owner's Meta developer account. Razorpay checkout additionally requires the real merchant key and monthly plan IDs; placeholders are not valid configuration.
-
-The Cloudflare Pages project serves from the domain root, so its Vite build uses `/` as the asset base by default. The GitHub Pages workflow sets `GITHUB_PAGES=true` to build with the repository-path base.
+The Cloudflare Pages project serves from the domain root, so its Vite build uses `/` as the asset base by default. The repository's GitHub Pages workflow is a separate workflow and is not evidence that Cloudflare Pages has been configured or deployed.
 
 ### Configure FCM Web Push
 
 1. In Firebase Console, open **Project settings → Cloud Messaging** and create a Web Push certificate key pair if one is not already configured. Copy its public key into `VITE_FIREBASE_VAPID_KEY`; it is a public web configuration value, not a service-account credential.
-2. Keep the existing Firebase web configuration and messaging sender ID aligned with this same Firebase project. Ensure Firebase Cloud Messaging HTTP v1 is enabled and the Lambda service-account identity has the `cloudmessaging.messages.create` permission.
+2. Keep the existing Firebase web configuration and messaging sender ID aligned with the FCM project. Enable Firebase Cloud Messaging HTTP v1 and configure a Firebase Admin service account for the Lambda only if push delivery is enabled.
 3. For local/Codespaces development, add `VITE_FIREBASE_VAPID_KEY` to `frontend/.env.local`. Open the app over the HTTPS forwarded Codespaces URL, allow that origin to use notifications, then enable notifications from Joy Inbox Settings. Notification permission must be granted by a user gesture.
-4. For GitHub Pages builds, set the Actions variable `VITE_FIREBASE_VAPID_KEY`; set Cognito and Meta public configuration variables as listed in the workflow. Cognito callback/sign-out origins must match the hosted app. HTTPS is required for service workers and Web Push.
-5. FCM tokens are stored in DynamoDB by the authenticated Lambda API; Firestore/Storage rules do not control the active application data path. Repackage the backend with the Lambda ZIP instructions so `src/push.js` is included, then deploy only with approval.
+4. For GitHub Pages, add the repository Actions variable `VITE_FIREBASE_VAPID_KEY`. The deploy workflow passes it into the Vite build. HTTPS is required for service workers and Web Push.
+5. FCM device tokens are stored in DynamoDB by the authenticated backend; Firestore rules do not control current application access. Include `src/push.js` in the Lambda package if push delivery is enabled, and deploy only with approval.
 
 Test by enabling notifications on an Android device, minimizing/closing Joy Inbox, locking the screen, and sending a new inbound WhatsApp text from a separate phone. Confirm one notification shows the sender and preview, and tapping it opens the right conversation. Check Android's site/app notification sound settings; the Web Notifications API does not let the app override the OS's notification sound policy. This end-to-end Android test cannot be performed from GitHub Codespaces, and push delivery should not be considered verified until it passes.
 
-Run `npm test --prefix backend`, `npm test --prefix frontend`, and `npm run build --prefix frontend`. Live tests of Cognito, WhatsApp, Meta signup, Razorpay checkout/webhooks, S3, and push require owner-controlled credentials/resources and an approved deployment. Do not send production messages or run real payments without explicit owner approval.
+The owner must supply and verify the Meta App ID, Embedded Signup configuration ID, supported Graph API version, Razorpay test credentials, and merchant-created monthly plan IDs. Live messaging, S3 media, payment, webhook, and Meta signup behavior are not verified by local tests; they require owner-provided provider configuration and/or approved deployment. Do not deploy production without approval. Test attachments smaller than 3 MiB and incoming media smaller than 16 MiB against the existing S3 bucket. WhatsApp requires an approved template for business-initiated messages outside the 24-hour service window.
