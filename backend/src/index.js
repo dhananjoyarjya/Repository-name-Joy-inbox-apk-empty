@@ -804,37 +804,57 @@ function validateQuickReplyBody(body) {
   return { title, shortcut, message };
 }
 
-async function getQuickReplies(event) {
-  const owner = await authenticateOwner(event);
+function validateQuickReplyBody(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  const title = typeof body.title === "string" ? body.title.trim() : "";
+  const shortcut = typeof body.shortcut === "string" ? body.shortcut.trim().replace(/^\\/+/, "").toLowerCase() : "";
+  const message = typeof body.message === "string" ? body.message.trim() : "";
+  if (!title || !message || title.length > 60 || shortcut.length > 30 || message.length > 4096) return null;
+  return { title, shortcut, message };
+}
+
+async function getCustomerQuickReplies(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
   const params = event.queryStringParameters || {};
   const limit = params.limit === undefined ? 100 : Number(params.limit);
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return jsonResponse(event, 400, { error: "limit must be an integer from 1 to 100." });
-  const nextKey = decodeOwnerCursor(params.cursor, owner.uid, "QUICK_REPLY#");
-  const page = await listDynamoOwnerItems(owner.uid, "QUICK_REPLY#", { limit, nextKey });
+  const pk = `WORKSPACE#${workspace.workspaceId}#QUICK_REPLIES`;
+  const nextKey = decodeWorkspaceCursor(params.cursor, pk, "QUICK_REPLY#");
+  const page = await workspaceChatStore.listQuickReplies(workspace.workspaceId, { limit, nextKey });
   return jsonResponse(event, 200, {
-    quickReplies: page.items.map(({ PK, SK, entityType, ...reply }) => reply),
+    quickReplies: page.items.map(({ PK, SK, entityType, workspaceId, ...reply }) => reply),
     nextCursor: page.nextKey ? Buffer.from(JSON.stringify(page.nextKey), "utf8").toString("base64url") : null
   });
 }
 
-async function saveQuickReply(event) {
-  const owner = await authenticateOwner(event);
-  const body = parseBody(event);
+async function saveCustomerQuickReply(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
   const valid = validateQuickReplyBody(body);
-  if (!valid || (body.id !== undefined && (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.id)))) {
+  if (!valid || Object.keys(body).some(key => !["id", "title", "shortcut", "message"].includes(key)) ||
+      (body.id !== undefined && (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.id)))) {
     return jsonResponse(event, 400, { error: "Valid title, shortcut, message and optional ID are required." });
   }
-  const item = await saveDynamoQuickReply(owner.uid, { ...valid, id: body.id });
+  const item = await workspaceChatStore.saveQuickReply(workspace.workspaceId, { ...valid, id: body.id });
   return jsonResponse(event, 200, { success: true, quickReply: { id: item.id, title: item.title, shortcut: item.shortcut, message: item.message, createdAt: item.createdAt, updatedAt: item.updatedAt } });
 }
 
-async function removeQuickReply(event) {
-  const owner = await authenticateOwner(event);
-  const body = parseBody(event);
-  if (!body || typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.id)) {
+async function removeCustomerQuickReply(event) {
+  const customer = await authenticateCustomer(event);
+  const workspace = await getWorkspaceForUser(customer.sub);
+  if (!workspace) return jsonResponse(event, 404, { error: "Customer workspace is not provisioned yet." });
+  let body;
+  try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
+      typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(body.id)) {
     return jsonResponse(event, 400, { error: "A valid Quick Reply ID is required." });
   }
-  await deleteDynamoQuickReply(owner.uid, body.id);
+  await workspaceChatStore.deleteQuickReply(workspace.workspaceId, body.id);
   return jsonResponse(event, 200, { success: true });
 }
 
@@ -1502,6 +1522,21 @@ exports.handler = async (event) => {
   if (method === "DELETE" && path.endsWith("/customer/contacts")) {
     try { return await removeCustomerContact(event); }
     catch (error) { console.error("Delete customer contact failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Customer contact could not be deleted." }); }
+  }
+
+  if (method === "GET" && path.endsWith("/customer/quick-replies")) {
+    try { return await getCustomerQuickReplies(event); }
+    catch (error) { console.error("Load customer Quick Replies failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick Replies could not be loaded." }); }
+  }
+
+  if (method === "POST" && path.endsWith("/customer/quick-replies")) {
+    try { return await saveCustomerQuickReply(event); }
+    catch (error) { console.error("Save customer Quick Reply failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick Reply could not be saved." }); }
+  }
+
+  if (method === "DELETE" && path.endsWith("/customer/quick-replies")) {
+    try { return await removeCustomerQuickReply(event); }
+    catch (error) { console.error("Delete customer Quick Reply failed:", error); return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Quick Reply could not be deleted." }); }
   }
 
   if (method === "GET" && path.endsWith("/customer/chats")) {
