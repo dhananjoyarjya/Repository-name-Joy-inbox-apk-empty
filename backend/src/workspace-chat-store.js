@@ -29,8 +29,8 @@ function createWorkspaceChatStore({ client, tableName }) {
       return { items: result.Items || [], nextKey: result.LastEvaluatedKey || null };
     },
     async upsertContact(workspaceId, phone, contactName, details = {}) {
-      if (typeof phone !== "string" || !/^\\+?[1-9]\\d{6,14}$/.test(phone)) throw new Error("A valid international phone number is required.");
-      const normalized = phone.replace(/^\\+/, "");
+      if (typeof phone !== "string" || !/^\+?[1-9]\d{6,14}$/.test(phone)) throw new Error("A valid international phone number is required.");
+      const normalized = phone.replace(/^\+/, "");
       const pk = `WORKSPACE#${workspaceId}#CONTACTS`;
       const key = { PK: pk, SK: `CONTACT#${normalized}` };
       const now = new Date().toISOString();
@@ -45,7 +45,7 @@ function createWorkspaceChatStore({ client, tableName }) {
       return { id: item.id, phone: item.phone, name: item.name, email: item.email, notes: item.notes, source: item.source, updatedAt: now };
     },
     async deleteContact(workspaceId, contactId) {
-      if (typeof contactId !== "string" || !/^[1-9]\\d{6,14}$/.test(contactId)) throw new Error("A valid contact ID is required.");
+      if (typeof contactId !== "string" || !/^[1-9]\d{6,14}$/.test(contactId)) throw new Error("A valid contact ID is required.");
       await client.send(new DeleteCommand({ TableName: table, Key: { PK: `WORKSPACE#${workspaceId}#CONTACTS`, SK: `CONTACT#${contactId}` } }));
     },
     async getChat(workspaceId, chatId) {
