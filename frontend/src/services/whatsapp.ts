@@ -481,7 +481,7 @@ export async function getCustomerSubscription(): Promise<CustomerSubscription> {
   if (!API_URL) throw new Error("AWS API URL is not configured.");
   const idToken = getAccessToken();
   if (!idToken) throw new Error("Please sign in again.");
-  const response = await fetch(`${API_URL.replace(/\\/$/, "")}/customer/subscription`, {
+  const response = await fetch(`${API_URL.replace(/\/$/, "")}/customer/subscription`, {
     headers: { Authorization: `Bearer ${idToken}` },
   });
   const result = await response.json().catch(() => ({}));
