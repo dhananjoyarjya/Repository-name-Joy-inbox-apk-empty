@@ -883,9 +883,9 @@ async function saveCustomerContact(event) {
   try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
   if (!body || typeof body !== "object" || Array.isArray(body) ||
       Object.keys(body).some(key => !["phone", "name", "email", "notes", "source"].includes(key)) ||
-      typeof body.phone !== "string" || !/^\\+?[1-9]\\d{6,14}$/.test(body.phone) ||
+      typeof body.phone !== "string" || !/^\+?[1-9]\d{6,14}$/.test(body.phone) ||
       typeof body.name !== "string" || !body.name.trim() || body.name.trim().length > 100 ||
-      (body.email !== undefined && (typeof body.email !== "string" || body.email.length > 254 || (body.email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(body.email)))) ||
+      (body.email !== undefined && (typeof body.email !== "string" || body.email.length > 254 || (body.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(body.email)))) ||
       (body.notes !== undefined && (typeof body.notes !== "string" || body.notes.length > 1000)) ||
       (body.source !== undefined && !["local", "whatsapp"].includes(body.source))) {
     return jsonResponse(event, 400, { error: "Valid contact name, phone, email, notes and source are required." });
@@ -903,7 +903,7 @@ async function removeCustomerContact(event) {
   let body;
   try { body = parseBody(event); } catch { return jsonResponse(event, 400, { error: "A valid JSON request body is required." }); }
   if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 ||
-      typeof body.id !== "string" || !/^[1-9]\\d{6,14}$/.test(body.id)) {
+      typeof body.id !== "string" || !/^[1-9]\d{6,14}$/.test(body.id)) {
     return jsonResponse(event, 400, { error: "A valid contact ID is required." });
   }
   await workspaceChatStore.deleteContact(workspace.workspaceId, body.id);
