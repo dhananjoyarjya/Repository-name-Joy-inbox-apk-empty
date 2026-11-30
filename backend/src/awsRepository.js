@@ -138,6 +138,40 @@ async function deleteMessageById(ownerId, chatId, messageId) {
   return found;
 }
 
+function namedRecordSortKey(kind, id) {
+  if (!["CONTACT", "QUICK_REPLY", "DEVICE"].includes(kind) || typeof id !== "string" || !/^[A-Za-z0-9._:+-]{1,180}$/.test(id)) throw new TypeError("A valid record ID is required.");
+  return kind + "#" + id;
+}
+
+async function listNamedRecords(ownerId, kind, options = {}) {
+  if (!["CONTACT", "QUICK_REPLY", "DEVICE"].includes(kind)) throw new TypeError("Unsupported record type.");
+  return queryPartition(ownerPartition(ownerId), { sortKeyPrefix: kind + "#", limit: options.limit || 100, ascending: options.ascending === true, exclusiveStartKey: options.exclusiveStartKey });
+}
+
+async function getNamedRecord(ownerId, kind, id) {
+  return getRecord(ownerPartition(ownerId), namedRecordSortKey(kind, id));
+}
+
+async function saveNamedRecord(ownerId, kind, id, fields, options = {}) {
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new TypeError("Record fields are required.");
+  const PK = ownerPartition(ownerId);
+  const SK = namedRecordSortKey(kind, id);
+  const current = await getRecord(PK, SK);
+  if (options.createOnly && current) { const error = new Error("This record already exists."); error.statusCode = 409; throw error; }
+  const item = { ...(current || {}), ...fields, PK, SK, entityType: kind, id };
+  await putRecord(item);
+  return item;
+}
+
+async function deleteNamedRecord(ownerId, kind, id) {
+  const PK = ownerPartition(ownerId);
+  const SK = namedRecordSortKey(kind, id);
+  const current = await getRecord(PK, SK);
+  if (!current) return false;
+  await deleteRecord(PK, SK);
+  return true;
+}
+
 async function removeChat(ownerId, chatId) {
   const partition = ownerPartition(ownerId);
   const chat = await getChat(ownerId, chatId);
@@ -150,4 +184,4 @@ async function removeChat(ownerId, chatId) {
   } while (cursor);
 }
 
-module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, getSetting, saveSetting, updateChatFields, deleteMessageById, removeChat };
+module.exports = { listChats, getChat, saveChat, listMessages, findMessage, saveMessage, saveMessageIfAbsent, updateMessageById, getDeletedChat, markChatDeleted, claimSendRequest, updateSendRequest, getSetting, saveSetting, updateChatFields, deleteMessageById, listNamedRecords, getNamedRecord, saveNamedRecord, deleteNamedRecord, removeChat };
