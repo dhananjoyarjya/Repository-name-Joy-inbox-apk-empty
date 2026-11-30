@@ -26,7 +26,7 @@ const {
   validateMedia
 } = require("./media");
 const { OWNER_UID } = require("./owner");
-const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted } = require("./awsRepository");
+const { listChats, listMessages, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, deleteMessageById } = require("./awsRepository");
 const { resolveReplyContext, getReplyMessageFields } = require("./replies");
 const {
   claimSendRequest,
@@ -317,190 +317,67 @@ async function sendMessage(event) {
 }
 
 async function updateChatState(event) {
-  await authenticateOwner(event);
-
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid || owner.sub;
   const body = parseBody(event);
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return jsonResponse(event, 400, {
-      error: "A chat state object is required."
-    });
-  }
-
+  if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "A chat state object is required." });
   const chatId = normalizePhoneNumber(body.chatId);
   const fields = ["pinned", "archived", "markRead"];
-
-  if (
-    typeof body.chatId !== "string" ||
-    !/^\+?\d{6,20}$/.test(body.chatId) ||
-    !chatId
-  ) {
-    return jsonResponse(event, 400, {
-      error: "A valid chatId is required."
-    });
-  }
-
+  if (typeof body.chatId !== "string" || !/^\\+?\\d{6,20}$/.test(body.chatId) || !chatId) return jsonResponse(event, 400, { error: "A valid chatId is required." });
   const updates = {};
-
   for (const field of fields) {
     if (Object.hasOwn(body, field)) {
-      if (typeof body[field] !== "boolean") {
-        return jsonResponse(event, 400, {
-          error: `${field} must be a boolean.`
-        });
-      }
-
-      if (field === "markRead") {
-        if (body.markRead) {
-          updates.unreadCount = 0;
-          updates.lastReadAt = new Date();
-        }
-      } else {
-        updates[field] = body[field];
-      }
+      if (typeof body[field] !== "boolean") return jsonResponse(event, 400, { error: field + " must be a boolean." });
+      if (field === "markRead") { if (body.markRead) { updates.unreadCount = 0; updates.lastReadAt = new Date().toISOString(); } }
+      else updates[field] = body[field];
     }
   }
-
-  if (Object.keys(body).some((field) => !["chatId", ...fields].includes(field))) {
-    return jsonResponse(event, 400, {
-      error: "Unsupported chat state field."
-    });
-  }
-
-  if (Object.keys(updates).length === 0) {
-    return jsonResponse(event, 400, {
-      error: "At least one chat state update is required."
-    });
-  }
-
-  const chatRef = getDb().collection("chats").doc(chatId);
-  const snapshot = await chatRef.get();
-
-  if (!snapshot.exists) {
-    return jsonResponse(event, 404, {
-      error: "Conversation was not found."
-    });
-  }
-
-  await chatRef.update({
-    ...updates,
-    updatedAt: new Date()
-  });
-
+  if (Object.keys(body).some((field) => !["chatId", ...fields].includes(field))) return jsonResponse(event, 400, { error: "Unsupported chat state field." });
+  if (Object.keys(updates).length === 0) return jsonResponse(event, 400, { error: "At least one chat state update is required." });
+  const updated = await updateChatFields(ownerId, chatId, updates);
+  if (!updated) return jsonResponse(event, 404, { error: "Conversation was not found." });
   return jsonResponse(event, 200, { success: true });
 }
 
 async function updateMessageState(event) {
-  await authenticateOwner(event);
-
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid || owner.sub;
   const body = parseBody(event);
-  if (
-    !body ||
-    typeof body !== "object" ||
-    Array.isArray(body) ||
-    Object.keys(body).length !== 3 ||
-    typeof body.chatId !== "string" ||
-    !/^\d{6,20}$/.test(body.chatId) ||
-    typeof body.messageId !== "string" ||
-    !/^[A-Za-z0-9._:-]{1,256}$/.test(body.messageId) ||
-    typeof body.pinned !== "boolean"
-  ) {
-    return jsonResponse(event, 400, {
-      error: "Valid chatId, messageId, and pinned fields are required."
-    });
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 3 || typeof body.chatId !== "string" || !/^\\d{6,20}$/.test(body.chatId) || typeof body.messageId !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(body.messageId) || typeof body.pinned !== "boolean") {
+    return jsonResponse(event, 400, { error: "Valid chatId, messageId, and pinned fields are required." });
   }
-
-  const messageRef = getDb()
-    .collection("chats")
-    .doc(body.chatId)
-    .collection("messages")
-    .doc(body.messageId);
-  const snapshot = await messageRef.get();
-  if (!snapshot.exists) {
-    return jsonResponse(event, 404, { error: "Message was not found." });
-  }
-
-  await messageRef.update({
-    pinned: body.pinned,
-    pinnedAt: body.pinned ? new Date() : null,
-    updatedAt: new Date()
-  });
+  const updated = await updateMessageById(ownerId, body.chatId, body.messageId, { pinned: body.pinned, pinnedAt: body.pinned ? new Date().toISOString() : null });
+  if (!updated) return jsonResponse(event, 404, { error: "Message was not found." });
   return jsonResponse(event, 200, { success: true });
 }
 
 async function deleteMessages(event) {
-  await authenticateOwner(event);
-
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid || owner.sub;
   const body = parseBody(event);
-  if (
-    !body ||
-    typeof body !== "object" ||
-    Array.isArray(body) ||
-    Object.keys(body).length !== 2 ||
-    typeof body.chatId !== "string" ||
-    !/^\d{6,20}$/.test(body.chatId) ||
-    !Array.isArray(body.messageIds) ||
-    body.messageIds.length < 1 ||
-    body.messageIds.length > 50 ||
-    body.messageIds.some(
-      (messageId) =>
-        typeof messageId !== "string" ||
-        !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)
-    ) ||
-    new Set(body.messageIds).size !== body.messageIds.length
-  ) {
-    return jsonResponse(event, 400, {
-      error: "Provide a valid chat ID and 1 to 50 unique message IDs."
-    });
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 2 || typeof body.chatId !== "string" || !/^\\d{6,20}$/.test(body.chatId) || !Array.isArray(body.messageIds) || body.messageIds.length < 1 || body.messageIds.length > 50 || body.messageIds.some((id) => typeof id !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(id)) || new Set(body.messageIds).size !== body.messageIds.length) {
+    return jsonResponse(event, 400, { error: "Provide a valid chat ID and 1 to 50 unique message IDs." });
   }
-
-  const db = getDb();
-  const chatRef = db.collection("chats").doc(body.chatId);
-  const messageRefs = body.messageIds.map((messageId) =>
-    chatRef.collection("messages").doc(messageId)
-  );
-  const mediaPaths = await db.runTransaction(async (transaction) => {
-    const chatSnapshot = await transaction.get(chatRef);
-    if (!chatSnapshot.exists) {
-      const error = new Error("Conversation was not found.");
-      error.statusCode = 404;
-      throw error;
+  const chat = await getChat(ownerId, body.chatId);
+  if (!chat) return jsonResponse(event, 404, { error: "Conversation was not found." });
+  const deletedMessageIds = [];
+  for (const messageId of body.messageIds) {
+    const deleted = await deleteMessageById(ownerId, body.chatId, messageId);
+    if (!deleted) return jsonResponse(event, 404, { error: "One or more selected messages were not found in this conversation." });
+    if (typeof deleted.mediaStoragePath === "string") {
+      try { await deleteMessageMedia(deleted.mediaStoragePath); }
+      catch (error) { console.error("Deleted message media cleanup failed:", error); }
     }
-
-    const snapshots = await Promise.all(messageRefs.map((messageRef) => transaction.get(messageRef)));
-    if (snapshots.some((snapshot) => !snapshot.exists)) {
-      const error = new Error("One or more selected messages were not found in this conversation.");
-      error.statusCode = 404;
-      throw error;
-    }
-
-    const paths = [];
-    snapshots.forEach((snapshot, index) => {
-      const storagePath = snapshot.data().mediaStoragePath;
-      if (typeof storagePath === "string") paths.push(storagePath);
-      transaction.delete(messageRefs[index]);
-    });
-    return paths;
-  });
-
-  for (const storagePath of mediaPaths) {
-    try {
-      await deleteMessageMedia(storagePath);
-    } catch (cleanupError) {
-      console.error("Deleted message media cleanup failed:", cleanupError);
-    }
+    deletedMessageIds.push(messageId);
   }
-
-  return jsonResponse(event, 200, {
-    success: true,
-    deletedMessageIds: body.messageIds
-  });
+  return jsonResponse(event, 200, { success: true, deletedMessageIds });
 }
 
 async function deleteChats(event) {
   const owner = await authenticateOwner(event);
   const ownerId = owner.uid || owner.sub;
   const body = parseBody(event);
-  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !Array.isArray(body.chatIds) || body.chatIds.length < 1 || body.chatIds.length > 50 || body.chatIds.some((chatId) => typeof chatId !== "string" || !/^\\d{6,20}$/.test(chatId)) || new Set(body.chatIds).size !== body.chatIds.length) {
+  if (!body || typeof body !== "object" || Array.isArray(body) || Object.keys(body).length !== 1 || !Array.isArray(body.chatIds) || body.chatIds.length < 1 || body.chatIds.length > 50 || body.chatIds.some((chatId) => typeof chatId !== "string" || !/^\d{6,20}$/.test(chatId)) || new Set(body.chatIds).size !== body.chatIds.length) {
     return jsonResponse(event, 400, { error: "Provide 1 to 50 unique valid chat IDs." });
   }
   const deletedChatIds = [];
