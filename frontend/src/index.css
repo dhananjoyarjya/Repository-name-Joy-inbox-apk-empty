@@ -2277,3 +2277,14 @@ html[data-theme="dark"] .app-shell [class*="border-gray-"] {
 .template-send { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 8px; padding: 8px 10px; background: var(--accent, #2563eb); color: white; font-size: 12px; font-weight: 650; cursor: pointer; }
 .template-send:disabled { opacity: .5; cursor: not-allowed; }
 .workspace-success { margin: 0; color: #16803d; font-size: 11px; }
+
+
+/* Inbox analytics overview */
+.analytics-panel { padding: 16px; }
+.analytics-panel > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 15px; }
+.analytics-panel h2 { margin: 2px 0 0; font-size: 19px; }
+.analytics-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
+.analytics-card { display: flex; flex-direction: column; gap: 9px; min-width: 0; border: 1px solid var(--border, #e7e9ee); border-radius: 10px; padding: 12px; background: var(--surface, #fff); }
+.analytics-card span { display: flex; align-items: center; gap: 6px; color: var(--muted, #687080); font-size: 11px; }
+.analytics-card strong { font-size: 23px; font-variant-numeric: tabular-nums; }
+@media (min-width: 1000px) { .analytics-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
