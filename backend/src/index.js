@@ -30,6 +30,11 @@ const {
 } = require("./media");
 const { OWNER_UID } = require("./owner");
 const { getSubscriptionOverview, startTrial, reserveOutboundMessage } = require("./subscription");
+const { getTenantWhatsAppCredentials, getTenantWhatsAppConnection } = require("./whatsappConnections");
+const { exchangeEmbeddedSignup } = require("./metaEmbeddedSignup");
+const { verifyRazorpaySignature, grantFreeAccess, revokeFreeAccess, listCustomers } = require("./billing");
+const { getRawBody } = require("./security");
+const { createSubscription, processVerifiedWebhook } = require("./razorpay");
 const { listChats, listMessages, getChat, findMessage, saveMessage, saveChat, claimSendRequest: claimAwsSendRequest, updateSendRequest, removeChat, markChatDeleted, updateChatFields, updateMessageById, deleteMessageById, getSetting, saveSetting, listNamedRecords, getNamedRecord, saveNamedRecord, deleteNamedRecord } = require("./awsRepository");
 const {
   getDeviceId,
@@ -382,7 +387,8 @@ async function sendMessage(event) {
 
   let result;
   try {
-    result = await sendWhatsAppText(to, messageText, replyContext?.contextMessageId);
+    const credentials = owner.subscriptionEnforced ? await getTenantWhatsAppCredentials(ownerId) : undefined;
+    result = await sendWhatsAppText(to, messageText, replyContext?.contextMessageId, credentials);
   } catch (error) {
     if (error?.definitive) {
       if (quotaReservation) await quotaReservation.release().catch((releaseError) => console.error("Message quota refund failed:", releaseError));
@@ -565,10 +571,11 @@ async function sendMediaMessage(event) {
   let whatsappSendStarted = false;
   let result;
   try {
-    uploaded = await uploadWhatsAppMedia(buffer, mimeType, filename);
-    stored = await saveMessageMedia(chatId, uploaded.mediaId, buffer, mimeType, filename);
+    const credentials = owner.subscriptionEnforced ? await getTenantWhatsAppCredentials(ownerId) : undefined;
+    uploaded = await uploadWhatsAppMedia(buffer, mimeType, filename, credentials);
+    stored = await saveMessageMedia(ownerId, chatId, uploaded.mediaId, buffer, mimeType, filename);
     whatsappSendStarted = true;
-    result = await sendWhatsAppMedia(to, type, uploaded.mediaId, caption, filename, replyContext?.contextMessageId);
+    result = await sendWhatsAppMedia(to, type, uploaded.mediaId, caption, filename, replyContext?.contextMessageId, credentials);
   } catch (error) {
     if (stored?.storagePath && (!whatsappSendStarted || error.definitive)) await deleteMessageMedia(stored.storagePath).catch((cleanupError) => console.error("Failed to remove unsent S3 media object:", cleanupError));
     if (!whatsappSendStarted) { error.definitive = true; error.retryable = false; }
@@ -592,7 +599,7 @@ async function retrieveMessageMedia(event) {
   if (!/^\d{6,20}$/.test(chatId) || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) return jsonResponse(event, 400, { error: "Valid chatId and messageId are required." });
   const message = await findMessage(owner.uid || owner.sub, chatId, messageId);
   if (!message || !message.mediaStoragePath) return jsonResponse(event, 404, { error: "Media is not available for this message." });
-  const media = await getSignedMediaUrl(message.mediaStoragePath);
+  const media = await getSignedMediaUrl(message.mediaStoragePath, owner.uid || owner.sub);
   if (!media) return jsonResponse(event, 404, { error: "Stored media could not be found." });
   return jsonResponse(event, 200, media);
 }
@@ -740,8 +747,10 @@ async function getWorkspaceAnalytics(event) {
 }
 
 async function getWhatsAppTemplates(event) {
-  await authenticateOwner(event);
-  const templates = await listWhatsAppTemplates();
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid || owner.sub;
+  const credentials = owner.subscriptionEnforced ? await getTenantWhatsAppCredentials(ownerId) : undefined;
+  const templates = await listWhatsAppTemplates(credentials);
   return jsonResponse(event, 200, { templates });
 }
 
@@ -771,7 +780,8 @@ async function sendTemplateMessage(event) {
   }
   let result;
   try {
-    result = await sendWhatsAppTemplate(to, name, language, components);
+    const credentials = owner.subscriptionEnforced ? await getTenantWhatsAppCredentials(ownerId) : undefined;
+    result = await sendWhatsAppTemplate(to, name, language, components, credentials);
   } catch (error) {
     if (error?.definitive) {
       if (quotaReservation) await quotaReservation.release().catch((releaseError) => console.error("Template quota refund failed:", releaseError));
@@ -893,9 +903,71 @@ async function startTrialApi(event) {
   return jsonResponse(event, 201, { success: true, subscription });
 }
 
+async function completeWhatsAppSignupApi(event) {
+  const owner = await authenticateOwner(event);
+  const body = parseBody(event);
+  const connection = await exchangeEmbeddedSignup({
+    tenantId: owner.uid || owner.sub,
+    code: body.code,
+    phoneNumberId: body.phoneNumberId,
+    wabaId: body.wabaId,
+    businessId: body.businessId,
+    registrationPin: body.registrationPin
+  });
+  return jsonResponse(event, 200, { connection });
+}
+
+async function getWhatsAppConnectionApi(event) {
+  const owner = await authenticateOwner(event);
+  const connection = await getTenantWhatsAppConnection(owner.uid || owner.sub);
+  return jsonResponse(event, 200, connection);
+}
+
+async function createRazorpaySubscriptionApi(event) {
+  const owner = await authenticateOwner(event);
+  if (!owner.subscriptionEnforced) {
+    const error = new Error("Paid subscriptions are not required for the legacy owner workspace.");
+    error.statusCode = 409;
+    throw error;
+  }
+  const body = parseBody(event);
+  const result = await createSubscription(owner.uid || owner.sub, String(body.planId || "").toLowerCase(), String(body.interval || "monthly"));
+  return jsonResponse(event, 200, result);
+}
+
+async function razorpayWebhookApi(event) {
+  const signature = getHeader(event, "x-razorpay-signature");
+  const rawBody = getRawBody(event);
+  const processed = await processVerifiedWebhook(rawBody, signature);
+  return jsonResponse(event, 200, { received: true, duplicate: processed.duplicate });
+}
+
+async function grantFreeAccessApi(event) {
+  const owner = await authenticateOwner(event);
+  if (!owner.isPlatformOwner) throw Object.assign(new Error("Only the platform owner can grant free access."), { statusCode: 403 });
+  const body = parseBody(event);
+  const entitlement = await grantFreeAccess(owner, String(body.tenantId || ""), {
+    planId: String(body.planId || "pro"),
+    expiresAt: body.lifetime === true ? null : body.expiresAt,
+    reason: String(body.reason || "")
+  });
+  return jsonResponse(event, 200, { entitlement });
+}
+
+async function revokeFreeAccessApi(event) {
+  const owner = await authenticateOwner(event);
+  if (!owner.isPlatformOwner) throw Object.assign(new Error("Only the platform owner can revoke free access."), { statusCode: 403 });
+  const body = parseBody(event);
+  await revokeFreeAccess(owner, String(body.tenantId || ""), String(body.reason || ""));
+  return jsonResponse(event, 200, { success: true });
+}
+
 async function getConnectionStatus(event) {
   const owner = await authenticateOwner(event);
-  const whatsapp = await checkWhatsAppConnection();
+  const ownerId = owner.uid || owner.sub;
+  let credentials;
+  try { credentials = owner.subscriptionEnforced ? await getTenantWhatsAppCredentials(ownerId) : undefined; } catch { credentials = undefined; }
+  const whatsapp = await checkWhatsAppConnection(credentials);
   let database;
   try { await listChats(owner.uid || owner.sub, { limit: 1 }); database = { connected: true }; }
   catch (error) { console.error("DynamoDB diagnostics failed:", error); database = { connected: false, error: String(error.message || "DynamoDB access check failed.").slice(0, 200) }; }
@@ -1180,6 +1252,31 @@ exports.handler = async (event) => {
   if (method === "POST" && path.endsWith("/subscription/trial")) {
     try { return await startTrialApi(event); }
     catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Free trial could not be started.", code: error.code || "TRIAL_ERROR" }); }
+  }
+
+  if (method === "POST" && path.endsWith("/whatsapp/embedded-signup")) {
+    try { return await completeWhatsAppSignupApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "WhatsApp connection could not be completed." }); }
+  }
+  if (method === "GET" && path.endsWith("/whatsapp/connection")) {
+    try { return await getWhatsAppConnectionApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "WhatsApp connection could not be loaded." }); }
+  }
+  if (method === "POST" && path.endsWith("/subscription/razorpay")) {
+    try { return await createRazorpaySubscriptionApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Razorpay subscription could not be created.", code: error.code || "RAZORPAY_ERROR" }); }
+  }
+  if (method === "POST" && path.endsWith("/razorpay/webhook")) {
+    try { return await razorpayWebhookApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Razorpay webhook could not be processed." }); }
+  }
+  if (method === "POST" && path.endsWith("/admin/free-access/grant")) {
+    try { return await grantFreeAccessApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Free access could not be granted." }); }
+  }
+  if (method === "POST" && path.endsWith("/admin/free-access/revoke")) {
+    try { return await revokeFreeAccessApi(event); }
+    catch (error) { return jsonResponse(event, error.statusCode || 500, { error: error.statusCode ? error.message : "Free access could not be revoked." }); }
   }
 
   if (method === "GET" && path.endsWith("/status")) {

@@ -139,12 +139,12 @@ async function deleteMessageById(ownerId, chatId, messageId) {
 }
 
 function namedRecordSortKey(kind, id) {
-  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG", "WORKFLOW", "TEAM_MEMBER", "WORKSPACE", "TRIAL", "SUBSCRIPTION", "USAGE", "WHATSAPP_CONNECTION"].includes(kind) || typeof id !== "string" || !/^[A-Za-z0-9._:+-]{1,180}$/.test(id)) throw new TypeError("A valid record ID is required.");
+  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG", "WORKFLOW", "TEAM_MEMBER", "WORKSPACE", "TRIAL", "SUBSCRIPTION", "USAGE", "WHATSAPP_CONNECTION", "ENTITLEMENT", "PAYMENT", "AUDIT", "RAZORPAY_EVENT"].includes(kind) || typeof id !== "string" || !/^[A-Za-z0-9._:+-]{1,180}$/.test(id)) throw new TypeError("A valid record ID is required.");
   return kind + "#" + id;
 }
 
 async function listNamedRecords(ownerId, kind, options = {}) {
-  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG", "WORKFLOW", "TEAM_MEMBER"].includes(kind)) throw new TypeError("Unsupported record type.");
+  if (!["CONTACT", "QUICK_REPLY", "DEVICE", "NOTE", "TAG", "WORKFLOW", "TEAM_MEMBER", "WORKSPACE", "TRIAL", "SUBSCRIPTION", "USAGE", "WHATSAPP_CONNECTION", "ENTITLEMENT", "PAYMENT", "AUDIT", "RAZORPAY_EVENT"].includes(kind)) throw new TypeError("Unsupported record type.");
   return queryPartition(ownerPartition(ownerId), { sortKeyPrefix: kind + "#", limit: options.limit || 100, ascending: options.ascending === true, exclusiveStartKey: options.exclusiveStartKey });
 }
 

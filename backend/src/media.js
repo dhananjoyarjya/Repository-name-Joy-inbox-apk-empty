@@ -1,4 +1,5 @@
 const { putMediaObject, deleteMediaObject, createMessageMediaDownloadUrl } = require("./awsStorage");
+const { getTenantWhatsAppCredentials } = require("./whatsappConnections");
 const GRAPH_API_VERSION = process.env.GRAPH_API_VERSION || "v26.0";
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 const MAX_INCOMING_BYTES = 16 * 1024 * 1024;
@@ -84,7 +85,8 @@ function validateMediaContent(mimeType, buffer) {
 }
 
 async function saveMessageMedia(tenantId, chatId, messageId, buffer, mimeType, filename) {
-  if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(tenantId)) throw new Error("A valid tenant ID is required for media storage.");\n  const safeChatId = safeObjectId(chatId);
+  if (typeof tenantId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(tenantId)) throw new Error("A valid tenant ID is required for media storage.");
+  const safeChatId = safeObjectId(chatId);
   const safeMessageId = safeObjectId(messageId);
   if (!safeChatId || !safeMessageId) throw new Error("A valid chat and message ID are required for media storage.");
   const normalizedType = validateMedia(mimeType, buffer.length, MAX_INCOMING_BYTES);
@@ -94,8 +96,9 @@ async function saveMessageMedia(tenantId, chatId, messageId, buffer, mimeType, f
   return stored;
 }
 
-async function downloadWhatsAppMedia(mediaId, chatId, messageId, filename) {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
+async function downloadWhatsAppMedia(mediaId, tenantId, chatId, messageId, filename) {
+  const credentials = await getTenantWhatsAppCredentials(tenantId);
+  const accessToken = credentials.accessToken;
 
   if (!accessToken) {
     throw new Error("WhatsApp API credentials are missing.");
@@ -142,6 +145,7 @@ async function downloadWhatsAppMedia(mediaId, chatId, messageId, filename) {
   );
   validateMediaContent(mimeType, buffer);
   const stored = await saveMessageMedia(
+    tenantId,
     chatId,
     messageId,
     buffer,
@@ -161,15 +165,18 @@ async function deleteMessageMedia(storagePath) {
   await deleteMediaObject(storagePath);
 }
 
-async function getSignedMediaUrl(storagePath) {
+async function getSignedMediaUrl(storagePath, tenantId) {
   if (typeof storagePath !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[a-zA-Z0-9_-]{1,180}$/.test(storagePath)) throw new Error("Media reference is invalid.");
+  if (typeof tenantId === "string" && /^tenants\//.test(storagePath) && !storagePath.startsWith("tenants/" + tenantId + "/")) {
+    throw new Error("You are not authorized to access this media.");
+  }
   const signed = await createMessageMediaDownloadUrl(storagePath);
   return { url: signed.downloadUrl, expiresAt: Date.now() + signed.expiresIn * 1000 };
 }
 
-async function uploadWhatsAppMedia(buffer, mimeType, filename) {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneNumberId = process.env.PHONE_NUMBER_ID;
+async function uploadWhatsAppMedia(buffer, mimeType, filename, credentials) {
+  const accessToken = credentials?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = credentials?.phoneNumberId || process.env.PHONE_NUMBER_ID;
   if (!accessToken || !phoneNumberId) {
     throw new Error("WhatsApp API credentials are missing.");
   }

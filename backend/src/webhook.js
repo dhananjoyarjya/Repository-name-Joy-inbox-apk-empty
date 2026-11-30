@@ -6,6 +6,7 @@ const { downloadWhatsAppMedia } = require("./media");
 const { OWNER_SUB } = require("./owner");
 const { getChat, findMessage, saveChat, saveMessage, saveMessageIfAbsent, getDeletedChat, updateMessageById, updateChatFields, getSetting, getNamedRecord, saveNamedRecord, listNamedRecords, claimSendRequest, updateSendRequest } = require("./awsRepository");
 const { sendIncomingTextNotification } = require("./push");
+const { getTenantByPhoneNumberId, getTenantWhatsAppCredentials } = require("./whatsappConnections");
 
 function getVerifyToken() {
   return (
@@ -70,21 +71,21 @@ async function verifyWebhook(event) {
   };
 }
 
-async function saveIncomingMessage(message, contactName) {
+async function saveIncomingMessage(tenantId, message, contactName) {
   const phone = normalizePhoneNumber(message.from);
   const messageId = message.id;
   if (!phone || !messageId) return false;
 
   const timestamp = message.timestamp ? new Date(Number(message.timestamp) * 1000) : new Date();
   if (Number.isNaN(timestamp.getTime())) return false;
-  const existingMessage = await findMessage(OWNER_SUB, phone, messageId);
+  const existingMessage = await findMessage(tenantId, phone, messageId);
   if (existingMessage) return false;
 
-  const deletion = await getDeletedChat(OWNER_SUB, phone);
+  const deletion = await getDeletedChat(tenantId, phone);
   if (shouldSuppressInbound({ exists: Boolean(deletion), data: () => deletion || {} }, timestamp)) return false;
 
   const contextMessageId = typeof message.context?.id === "string" && /^[A-Za-z0-9._:-]{1,256}$/.test(message.context.id) ? message.context.id : "";
-  const contextMessageData = contextMessageId ? await findMessage(OWNER_SUB, phone, contextMessageId) : null;
+  const contextMessageData = contextMessageId ? await findMessage(tenantId, phone, contextMessageId) : null;
   const mediaMessage = message[message.type] || {};
   const text = message.type === "text"
     ? String(message.text?.body || "")
@@ -93,7 +94,7 @@ async function saveIncomingMessage(message, contactName) {
   let media = null;
   let mediaError = "";
   if (mediaId) {
-    try { media = await downloadWhatsAppMedia(mediaId, phone, messageId, mediaMessage.filename); }
+    try { media = await downloadWhatsAppMedia(mediaId, tenantId, phone, messageId, mediaMessage.filename); }
     catch (error) { mediaError = error instanceof Error ? error.message : "Media could not be retrieved."; console.error("Incoming media retrieval failed:", mediaError); }
   }
 
@@ -110,11 +111,11 @@ async function saveIncomingMessage(message, contactName) {
       replyToMessageType: String(contextMessageData?.type || "unknown")
     } : {})
   };
-  const saved = await saveMessageIfAbsent(OWNER_SUB, phone, messageRecord);
+  const saved = await saveMessageIfAbsent(tenantId, phone, messageRecord);
   if (!saved.created) return false;
 
-  const previousChat = await getChat(OWNER_SUB, phone);
-  await saveChat(OWNER_SUB, phone, {
+  const previousChat = await getChat(tenantId, phone);
+  await saveChat(tenantId, phone, {
     customerPhone: phone, customerName: contactName || phone, lastMessage: text,
     lastMessageAt: timestamp.toISOString(), lastMessageDirection: "incoming",
     unreadCount: Number(previousChat?.unreadCount || 0) + 1,
@@ -122,8 +123,8 @@ async function saveIncomingMessage(message, contactName) {
   });
 
   try {
-    const existingContact = await getNamedRecord(OWNER_SUB, "CONTACT", phone);
-    await saveNamedRecord(OWNER_SUB, "CONTACT", phone, {
+    const existingContact = await getNamedRecord(tenantId, "CONTACT", phone);
+    await saveNamedRecord(tenantId, "CONTACT", phone, {
       phone: "+" + phone, phoneId: phone,
       name: existingContact?.name || contactName || "+" + phone,
       email: existingContact?.email || "", notes: existingContact?.notes || "",
@@ -135,28 +136,29 @@ async function saveIncomingMessage(message, contactName) {
   return true;
 }
 
-async function maybeSendGreeting(phone, inboundMessage) {
-  const settings = await getSetting(OWNER_SUB, "greeting");
+async function maybeSendGreeting(tenantId, phone, inboundMessage) {
+  const settings = await getSetting(tenantId, "greeting");
   const greetingText = String(settings?.text || "").trim();
   if (!settings?.enabled || !greetingText || greetingText.length > 1024) return;
 
   const inboundTime = Number(inboundMessage.timestamp) ? new Date(Number(inboundMessage.timestamp) * 1000) : new Date();
   const isWithinServiceWindow = inboundTime.getTime() <= Date.now() + 5 * 60 * 1000 && Date.now() - inboundTime.getTime() < 24 * 60 * 60 * 1000;
-  const chat = await getChat(OWNER_SUB, phone);
+  const chat = await getChat(tenantId, phone);
   if (!chat || chat.greetingAttemptedFor) return;
   const claimed = { greetingAttemptedFor: inboundMessage.id, greetingStatus: isWithinServiceWindow ? "sending" : "outside_service_window", greetingAttemptedAt: new Date().toISOString(), greetingLastError: isWithinServiceWindow ? null : "Greeting was not sent: the inbound message is outside the 24-hour service window." };
-  await saveChat(OWNER_SUB, phone, claimed);
+  await saveChat(tenantId, phone, claimed);
   if (!isWithinServiceWindow) return;
 
   try {
-    const result = await sendWhatsAppText(phone, greetingText);
+    const credentials = await getTenantWhatsAppCredentials(tenantId);
+    const result = await sendWhatsAppText(phone, greetingText, null, credentials);
     const timestamp = new Date();
-    await saveMessage(OWNER_SUB, phone, { messageId: result.messageId, chatId: phone, direction: "outgoing", type: "text", text: greetingText, timestamp, status: "sent", source: "greeting", sender: "owner" });
-    await saveChat(OWNER_SUB, phone, { greetingStatus: "sent", greetingSentAt: timestamp.toISOString(), greetingLastError: null, lastMessage: greetingText, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
+    await saveMessage(tenantId, phone, { messageId: result.messageId, chatId: phone, direction: "outgoing", type: "text", text: greetingText, timestamp, status: "sent", source: "greeting", sender: "owner" });
+    await saveChat(tenantId, phone, { greetingStatus: "sent", greetingSentAt: timestamp.toISOString(), greetingLastError: null, lastMessage: greetingText, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
   } catch (error) {
     const message = String(error?.message || "Greeting could not be sent.").slice(0, 300);
     console.error("Greeting send failed:", message);
-    await saveChat(OWNER_SUB, phone, { greetingStatus: "failed", greetingLastError: message, greetingFailedAt: new Date().toISOString() });
+    await saveChat(tenantId, phone, { greetingStatus: "failed", greetingLastError: message, greetingFailedAt: new Date().toISOString() });
   }
 }
 
@@ -169,8 +171,8 @@ function workflowMessageId(workflowId, inboundMessageId) {
   return value.slice(0, 8) + "-" + value.slice(8, 12) + "-" + value.slice(12, 16) + "-" + value.slice(16, 20) + "-" + value.slice(20);
 }
 
-async function runIncomingAutomations(phone, inboundMessage) {
-  const page = await listNamedRecords(OWNER_SUB, "WORKFLOW", { limit: 100, ascending: false });
+async function runIncomingAutomations(tenantId, phone, inboundMessage) {
+  const page = await listNamedRecords(tenantId, "WORKFLOW", { limit: 100, ascending: false });
   const messageText = inboundMessage.type === "text" ? String(inboundMessage.text?.body || "") : "";
   for (const workflow of page.items) {
     if (workflow.enabled !== true || workflow.trigger !== "incoming_message") continue;
@@ -178,15 +180,15 @@ async function runIncomingAutomations(phone, inboundMessage) {
     if (keyword && !messageText.toLowerCase().includes(keyword)) continue;
     const action = workflow.action || {};
     if (action.type === "set_status" && ["open", "pending", "resolved"].includes(action.status)) {
-      await updateChatFields(OWNER_SUB, phone, { status: action.status, updatedAt: new Date().toISOString() });
+      await updateChatFields(tenantId, phone, { status: action.status, updatedAt: new Date().toISOString() });
       continue;
     }
     if (action.type === "add_tag" && typeof action.tag === "string" && action.tag.trim()) {
-      const chat = await getChat(OWNER_SUB, phone);
+      const chat = await getChat(tenantId, phone);
       if (!chat) continue;
       const tags = Array.isArray(chat.tags) ? chat.tags : [];
       const tag = action.tag.trim().toLowerCase();
-      if (!tags.includes(tag) && tags.length < 10) await updateChatFields(OWNER_SUB, phone, { tags: [...tags, tag], updatedAt: new Date().toISOString() });
+      if (!tags.includes(tag) && tags.length < 10) await updateChatFields(tenantId, phone, { tags: [...tags, tag], updatedAt: new Date().toISOString() });
       continue;
     }
     if (action.type === "send_text" && typeof action.text === "string" && action.text.trim()) {
@@ -194,44 +196,54 @@ async function runIncomingAutomations(phone, inboundMessage) {
       if (Number.isNaN(inboundTime.getTime()) || Date.now() - inboundTime.getTime() >= 24 * 60 * 60 * 1000 || inboundTime.getTime() > Date.now() + 5 * 60 * 1000) continue;
       const clientMessageId = workflowMessageId(String(workflow.id || workflow.SK || "workflow"), String(inboundMessage.id || ""));
       const payloadHash = crypto.createHash("sha256").update(JSON.stringify({ phone, text: action.text.trim(), workflowId: workflow.id || workflow.SK, inboundMessageId: inboundMessage.id })).digest("hex");
-      const claim = await claimSendRequest(OWNER_SUB, phone, clientMessageId, payloadHash);
+      const claim = await claimSendRequest(tenantId, phone, clientMessageId, payloadHash);
       if (claim.state !== "claimed") continue;
       try {
-        const result = await sendWhatsAppText(phone, action.text.trim());
+        const credentials = await getTenantWhatsAppCredentials(tenantId);
+        const result = await sendWhatsAppText(phone, action.text.trim(), null, credentials);
         const timestamp = new Date();
-        await saveMessage(OWNER_SUB, phone, {
+        await saveMessage(tenantId, phone, {
           messageId: result.messageId, clientMessageId, direction: "outgoing", type: "text",
           text: action.text.trim(), timestamp, status: "sent", source: "automation", sender: "owner"
         });
-        await saveChat(OWNER_SUB, phone, {
+        await saveChat(tenantId, phone, {
           customerPhone: phone, lastMessage: action.text.trim(), lastMessageAt: timestamp.toISOString(),
           lastMessageDirection: "outgoing"
         });
-        await updateSendRequest(OWNER_SUB, phone, clientMessageId, { status: "completed", messageId: result.messageId });
+        await updateSendRequest(tenantId, phone, clientMessageId, { status: "completed", messageId: result.messageId });
       } catch (error) {
-        if (error?.definitive) await updateSendRequest(OWNER_SUB, phone, clientMessageId, { status: "failed", error: String(error.message || "Automation send failed.").slice(0, 300) });
+        if (error?.definitive) await updateSendRequest(tenantId, phone, clientMessageId, { status: "failed", error: String(error.message || "Automation send failed.").slice(0, 300) });
         console.error("Automation send failed:", error);
       }
     }
   }
 }
 
-async function updateMessageStatus(status) {
+async function updateMessageStatus(tenantId, status) {
   const messageId = status.id;
   const recipient = normalizePhoneNumber(status.recipient_id);
   const nextStatus = status.status;
   if (!messageId || !recipient || !["sent", "delivered", "read", "failed"].includes(nextStatus)) return;
-  const current = await findMessage(OWNER_SUB, recipient, messageId);
+  const current = await findMessage(tenantId, recipient, messageId);
   if (!current) return;
   const rank = { failed: 0, sending: 0, sent: 1, delivered: 2, read: 3 };
   if (rank[nextStatus] <= (rank[current.status] ?? -1)) return;
-  await updateMessageById(OWNER_SUB, recipient, messageId, { status: nextStatus, statusUpdatedAt: new Date().toISOString() });
+  await updateMessageById(tenantId, recipient, messageId, { status: nextStatus, statusUpdatedAt: new Date().toISOString() });
 }
 
 async function processWebhookPayload(payload) {
   for (const entry of payload.entry || []) {
     for (const change of entry.changes || []) {
       const value = change.value || {};
+      const phoneNumberId = String(value.metadata?.phone_number_id || "");
+      let tenantId = await getTenantByPhoneNumberId(phoneNumberId);
+      if (!tenantId) {
+        if (process.env.PHONE_NUMBER_ID && phoneNumberId === process.env.PHONE_NUMBER_ID) {
+          tenantId = process.env.COGNITO_OWNER_SUB || OWNER_SUB;
+        } else {
+          continue;
+        }
+      }
 
       const contacts = value.contacts || [];
       const messages = value.messages || [];
@@ -244,9 +256,9 @@ async function processWebhookPayload(payload) {
         const contactName =
           contact?.profile?.name || message.from;
 
-        const created = await saveIncomingMessage(message, contactName);
+        const created = await saveIncomingMessage(tenantId, message, contactName);
         try {
-          await runIncomingAutomations(normalizePhoneNumber(message.from), message);
+          await runIncomingAutomations(tenantId, normalizePhoneNumber(message.from), message);
         } catch (automationError) {
           console.error("Incoming automation processing failed:", automationError);
         }
@@ -254,6 +266,7 @@ async function processWebhookPayload(payload) {
           if (message.type === "text") {
             try {
               await sendIncomingTextNotification(
+                tenantId,
                 normalizePhoneNumber(message.from),
                 contactName,
                 message.text?.body,
@@ -265,6 +278,7 @@ async function processWebhookPayload(payload) {
           }
 
           await maybeSendGreeting(
+            tenantId,
             normalizePhoneNumber(message.from),
             message
           );
@@ -272,7 +286,7 @@ async function processWebhookPayload(payload) {
       }
 
       for (const status of value.statuses || []) {
-        await updateMessageStatus(status);
+        await updateMessageStatus(tenantId, status);
       }
     }
   }

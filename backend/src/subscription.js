@@ -20,25 +20,34 @@ function tenantRecordId(tenantId) {
 
 async function getSubscriptionOverview(tenantId, now = new Date()) {
   const id = tenantRecordId(tenantId);
-  const [subscription, eligibility] = await Promise.all([
+  const [subscription, eligibility, entitlement] = await Promise.all([
     getNamedRecord(id, "SUBSCRIPTION", "current"),
-    getNamedRecord(id, "TRIAL", "eligibility")
+    getNamedRecord(id, "TRIAL", "eligibility"),
+    getNamedRecord(id, "ENTITLEMENT", "current")
   ]);
-  const status = resolveSubscriptionStatus(subscription, now);
+  const entitlementActive = entitlement?.status === "active" && (!entitlement.expiresAt || new Date(entitlement.expiresAt).getTime() > now.getTime());
+  const effectiveSubscription = entitlementActive ? {
+    planId: entitlement.planId,
+    status: "active",
+    billingInterval: "admin_free",
+    messageQuota: getPlan(entitlement.planId).monthlyMessageQuota,
+    currentPeriodEnd: entitlement.expiresAt || null
+  } : subscription;
+  const status = resolveSubscriptionStatus(effectiveSubscription, now);
   let usage = 0;
   let quota = 0;
-  if (subscription && (status === "trialing" || status === "active")) {
+  if (effectiveSubscription && (status === "trialing" || status === "active")) {
     const period = status === "trialing" ? "TRIAL" : getMonthlyUsagePeriod(now);
     const counter = await getNamedRecord(id, "USAGE", period);
     usage = Number(counter?.count || 0);
-    quota = status === "trialing" ? Number(subscription.trialMessageQuota || 0) : Number(subscription.messageQuota || 0);
+    quota = status === "trialing" ? Number(subscription.trialMessageQuota || 0) : Number(effectiveSubscription.messageQuota || 0);
   }
-  const plan = subscription ? getPlan(subscription.planId) : null;
+  const plan = effectiveSubscription ? getPlan(effectiveSubscription.planId) : null;
   return {
     plans: Object.values(PLAN_CATALOG),
     eligibility: { trialAvailable: !eligibility || eligibility.used !== true, trialUsed: Boolean(eligibility?.used) },
-    subscription: subscription ? {
-      ...subscription,
+    subscription: effectiveSubscription ? {
+      ...effectiveSubscription,
       status,
       usage,
       remainingMessages: Math.max(0, quota - usage),
@@ -93,15 +102,25 @@ async function startTrial(tenantId, planId, profile = {}, now = new Date()) {
 
 async function reserveOutboundMessage(tenantId, now = new Date()) {
   const id = tenantRecordId(tenantId);
-  const subscription = await getNamedRecord(id, "SUBSCRIPTION", "current");
-  const status = resolveSubscriptionStatus(subscription, now);
-  if (!subscription || (status !== "trialing" && status !== "active")) {
-    assertOutboundAllowed(subscription, 0, now);
+  const [subscription, entitlement] = await Promise.all([
+    getNamedRecord(id, "SUBSCRIPTION", "current"),
+    getNamedRecord(id, "ENTITLEMENT", "current")
+  ]);
+  const entitlementActive = entitlement?.status === "active" && (!entitlement.expiresAt || new Date(entitlement.expiresAt).getTime() > now.getTime());
+  const effectiveSubscription = entitlementActive ? {
+    planId: entitlement.planId,
+    status: "active",
+    messageQuota: getPlan(entitlement.planId).monthlyMessageQuota,
+    currentPeriodEnd: entitlement.expiresAt || null
+  } : subscription;
+  const status = resolveSubscriptionStatus(effectiveSubscription, now);
+  if (!effectiveSubscription || (status !== "trialing" && status !== "active")) {
+    assertOutboundAllowed(effectiveSubscription, 0, now);
   }
   const period = status === "trialing" ? "TRIAL" : getMonthlyUsagePeriod(now);
   const counter = await getNamedRecord(id, "USAGE", period);
   const used = Number(counter?.count || 0);
-  const allowance = assertOutboundAllowed(subscription, used, now);
+  const allowance = assertOutboundAllowed(effectiveSubscription, used, now);
   const key = { PK: ownerPartition(id), SK: "USAGE#" + period };
   const count = await incrementCounterIfBelow(key.PK, key.SK, allowance.limit);
   return {

@@ -10,8 +10,8 @@ async function removeInvalidTokens(ownerUid, responses) {
   await Promise.all(invalid.map((response) => deleteNamedRecord(ownerUid, "DEVICE", response.deviceId)));
 }
 
-async function sendIncomingTextNotification(phone, senderName, text, messageId) {
-  const page = await listNamedRecords(OWNER_SUB, "DEVICE", { limit: 100, ascending: true });
+async function sendIncomingTextNotification(tenantId, phone, senderName, text, messageId) {
+  const page = await listNamedRecords(tenantId || OWNER_SUB, "DEVICE", { limit: 100, ascending: true });
   const devices = page.items.map(({ id, token }) => ({ deviceId: id, token })).filter((device) => typeof device.token === "string" && device.token.length > 0);
   if (devices.length === 0) return;
   const admin = getFirebaseAdmin();
@@ -21,7 +21,7 @@ async function sendIncomingTextNotification(phone, senderName, text, messageId) 
   for (let offset = 0; offset < devices.length; offset += MAX_MULTICAST_SIZE) {
     const group = devices.slice(offset, offset + MAX_MULTICAST_SIZE);
     const result = await admin.messaging().sendEachForMulticast({ tokens: group.map((device) => device.token), data, webpush: { headers: { Urgency: "high", TTL: "86400" } } });
-    await removeInvalidTokens(OWNER_SUB, result.responses.map((response, index) => ({ ...response, deviceId: group[index].deviceId })));
+    await removeInvalidTokens(tenantId || OWNER_SUB, result.responses.map((response, index) => ({ ...response, deviceId: group[index].deviceId })));
   }
 }
 
