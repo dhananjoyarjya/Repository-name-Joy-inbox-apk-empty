@@ -86,7 +86,7 @@ export default function TemplateComposer({ chatId, to }: Props) {
                 Dynamic components JSON
                 <textarea value={componentsJson} onChange={(event) => setComponentsJson(event.target.value)} rows={3} disabled={sending} spellCheck={false} />
               </label>
-              <p className="helper-text">Use WhatsApp component parameters when the selected template contains variables. Example: [{"{ "}"type":"body","parameters":[{"{ "}"type":"text","text":"Customer"}]}]</p>
+              <p className="helper-text">Use WhatsApp component parameters when the selected template contains variables. Example: <code>{'[{ "type": "body", "parameters": [{ "type": "text", "text": "Customer" }] }]'}</code></p>
               <button type="submit" className="template-send" disabled={sending || loading || !current}>
                 {sending ? <Loader2 className="spin" size={15} /> : <Send size={15} />}
                 {sending ? "Sending…" : "Send approved template"}
