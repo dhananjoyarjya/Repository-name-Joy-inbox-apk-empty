@@ -419,183 +419,61 @@ async function deleteChats(event) {
 }
 
 async function sendMediaMessage(event) {
-  await authenticateOwner(event);
+  const owner = await authenticateOwner(event);
+  const ownerId = owner.uid || owner.sub;
   const body = parseBody(event);
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return jsonResponse(event, 400, { error: "A media message object is required." });
-  }
-
+  if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "A media message object is required." });
   const to = normalizePhoneNumber(body.to);
   const chatId = normalizePhoneNumber(body.chatId);
-  if (
-    typeof body.to !== "string" ||
-    typeof body.chatId !== "string" ||
-    !/^\+?\d{6,20}$/.test(body.to) ||
-    !/^\+?\d{6,20}$/.test(body.chatId) ||
-    !to ||
-    to !== chatId
-  ) {
-    return jsonResponse(event, 400, { error: "Valid matching to and chatId values are required." });
-  }
-
-  const db = getDb();
-  const replyLookupStartedAt = Date.now();
-  const replyContext = await resolveReplyContext(db, chatId, body);
+  if (typeof body.to !== "string" || typeof body.chatId !== "string" || !/^\+?\d{6,20}$/.test(body.to) || !/^\+?\d{6,20}$/.test(body.chatId) || !to || to !== chatId) return jsonResponse(event, 400, { error: "Valid matching to and chatId values are required." });
+  let replyContext = null;
   if (body.replyToMessageId || body.contextMessageId) {
-    logLatency("firestore_reply_lookup_ms", replyLookupStartedAt, { media: true });
+    const requestedId = body.replyToMessageId || body.contextMessageId;
+    if (typeof requestedId !== "string" || !/^[A-Za-z0-9._:-]{1,256}$/.test(requestedId) || (body.replyToMessageId && body.contextMessageId && body.replyToMessageId !== body.contextMessageId)) return jsonResponse(event, 400, { error: "A valid reply message ID is required." });
+    const original = await findMessage(ownerId, chatId, requestedId);
+    if (!original) return jsonResponse(event, 404, { error: "The message being replied to was not found." });
+    replyContext = { messageDocumentId: original.messageId || original.id, contextMessageId: original.messageId || original.id, text: String(original.text || ""), sender: original.direction === "outgoing" ? "You" : String(original.sender || chatId), type: String(original.type || "unknown") };
   }
   const clientMessageId = getClientMessageId(body.clientMessageId);
-
   const encoded = String(body.fileBase64 || "");
   const maxEncodedLength = Math.ceil(MAX_UPLOAD_BYTES / 3) * 4;
-  if (
-    !encoded ||
-    encoded.length > maxEncodedLength ||
-    !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)
-  ) {
-    return jsonResponse(event, 400, { error: "Media payload is invalid or exceeds 3 MB." });
-  }
-
+  if (!encoded || encoded.length > maxEncodedLength || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return jsonResponse(event, 400, { error: "Media payload is invalid or exceeds 3 MB." });
   const buffer = Buffer.from(encoded, "base64");
-  if (buffer.toString("base64") !== encoded) {
-    return jsonResponse(event, 400, { error: "Media payload is not valid base64." });
-  }
-
+  if (buffer.toString("base64") !== encoded) return jsonResponse(event, 400, { error: "Media payload is not valid base64." });
   let mimeType;
-  try {
-    mimeType = validateMedia(body.mimeType, buffer.length, MAX_UPLOAD_BYTES);
-  } catch (error) {
-    return jsonResponse(event, 400, { error: error.message });
-  }
-
-  const type = mimeType.startsWith("image/")
-    ? "image"
-    : mimeType.startsWith("video/")
-      ? "video"
-      : mimeType.startsWith("audio/")
-        ? "audio"
-        : "document";
-  if (body.type !== type) {
-    return jsonResponse(event, 400, { error: "File type does not match the selected attachment type." });
-  }
-
+  try { mimeType = validateMedia(body.mimeType, buffer.length, MAX_UPLOAD_BYTES); }
+  catch (error) { return jsonResponse(event, 400, { error: error.message }); }
+  const type = mimeType.startsWith("image/") ? "image" : mimeType.startsWith("video/") ? "video" : mimeType.startsWith("audio/") ? "audio" : "document";
+  if (body.type !== type) return jsonResponse(event, 400, { error: "File type does not match the selected attachment type." });
   const caption = String(body.caption || "").trim();
-  const filename = String(body.filename || "attachment")
-    .replace(/[\\/\r\n]/g, "_")
-    .slice(0, 180);
-  if (caption.length > 1024) {
-    return jsonResponse(event, 400, { error: "Caption is too long (maximum 1024 characters)." });
-  }
-  if (type === "audio" && caption) {
-    return jsonResponse(event, 400, { error: "WhatsApp audio messages do not support captions." });
-  }
-
-  const payloadHash = hashSendPayload({
-    to,
-    type,
-    caption,
-    filename,
-    mimeType,
-    source: body.source === "quick_reply" ? "quick_reply" : "manual",
-    contextMessageId: replyContext?.contextMessageId || null,
-    contentHash: crypto.createHash("sha256").update(buffer).digest("hex")
-  });
-  const claimStartedAt = Date.now();
-  const claim = await claimSendRequest(db, chatId, clientMessageId, payloadHash);
-  logLatency("firestore_send_claim_ms", claimStartedAt, { media: true });
-
-  if (claim.state === "completed") {
-    return jsonResponse(event, 200, {
-      success: true,
-      messageId: claim.messageId,
-      clientMessageId
-    });
-  }
-  if (claim.state === "pending") {
-    return jsonResponse(event, 202, {
-      success: true,
-      pending: true,
-      clientMessageId
-    });
-  }
-
+  const filename = String(body.filename || "attachment").replace(/[\\/\r\n]/g, "_").slice(0, 180);
+  if (caption.length > 1024) return jsonResponse(event, 400, { error: "Caption is too long (maximum 1024 characters)." });
+  if (type === "audio" && caption) return jsonResponse(event, 400, { error: "WhatsApp audio messages do not support captions." });
+  const payloadHash = hashSendPayload({ to, type, caption, filename, mimeType, source: body.source === "quick_reply" ? "quick_reply" : "manual", contextMessageId: replyContext?.contextMessageId || null, contentHash: crypto.createHash("sha256").update(buffer).digest("hex") });
+  const claim = await claimAwsSendRequest(ownerId, chatId, clientMessageId, payloadHash);
+  if (claim.state === "completed") return jsonResponse(event, 200, { success: true, messageId: claim.messageId, clientMessageId });
+  if (claim.state === "pending") return jsonResponse(event, 202, { success: true, pending: true, clientMessageId });
   let uploaded;
   let stored;
-  let result;
   let whatsappSendStarted = false;
-
+  let result;
   try {
     uploaded = await uploadWhatsAppMedia(buffer, mimeType, filename);
-    const storageId = crypto.randomUUID();
-    stored = await saveMessageMedia(chatId, storageId, buffer, mimeType, filename);
+    stored = await saveMessageMedia(chatId, uploaded.mediaId, buffer, mimeType, filename);
     whatsappSendStarted = true;
-    result = await sendWhatsAppMedia(
-      to,
-      type,
-      uploaded.mediaId,
-      caption,
-      filename,
-      replyContext?.contextMessageId
-    );
+    result = await sendWhatsAppMedia(to, type, uploaded.mediaId, caption, filename, replyContext?.contextMessageId);
   } catch (error) {
-    if (stored?.storagePath && (!whatsappSendStarted || error.definitive)) {
-      await deleteMessageMedia(stored.storagePath).catch((cleanupError) => {
-        console.error("Failed to remove unsent media object:", cleanupError);
-      });
-    }
-    if (!whatsappSendStarted) {
-      error.definitive = true;
-      error.retryable = false;
-    }
-    await markSendRequestFailed(claim.ref, error);
+    if (stored?.storagePath && (!whatsappSendStarted || error.definitive)) await deleteMessageMedia(stored.storagePath).catch((cleanupError) => console.error("Failed to remove unsent S3 media object:", cleanupError));
+    if (!whatsappSendStarted) { error.definitive = true; error.retryable = false; }
+    if (error?.definitive) await updateSendRequest(ownerId, chatId, clientMessageId, { status: "failed", error: String(error.message || "Media could not be sent.").slice(0, 300) });
     throw error;
   }
-
-  const chatRef = db.collection("chats").doc(chatId);
-  const messageRef = chatRef.collection("messages").doc(result.messageId);
   const timestamp = new Date();
-  const preview = caption || `${type[0].toUpperCase()}${type.slice(1)}`;
-  const batch = db.batch();
-  batch.set(messageRef, {
-    messageId: result.messageId,
-    clientMessageId,
-    chatId,
-    direction: "outgoing",
-    type,
-    text: caption,
-    timestamp,
-    status: "sending",
-    source: body.source === "quick_reply" ? "quick_reply" : "manual",
-    sender: "owner",
-    ...getReplyMessageFields(replyContext),
-    mediaId: uploaded.mediaId,
-    mediaStoragePath: stored.storagePath,
-    mediaMimeType: stored.mimeType,
-    mediaSize: stored.size,
-    mediaFilename: filename
-  });
-  batch.set(chatRef, {
-    customerPhone: chatId,
-    lastMessage: preview,
-    lastMessageAt: timestamp,
-    lastMessageDirection: "outgoing",
-    updatedAt: timestamp
-  }, { merge: true });
-  batch.set(claim.ref, {
-    status: "completed",
-    messageId: result.messageId,
-    updatedAt: timestamp
-  }, { merge: true });
-
-  const persistenceStartedAt = Date.now();
-  await batch.commit();
-  logLatency("firestore_send_persistence_ms", persistenceStartedAt, { media: true });
-
-  return jsonResponse(event, 200, {
-    success: true,
-    messageId: result.messageId,
-    clientMessageId
-  });
+  const preview = caption || type[0].toUpperCase() + type.slice(1);
+  await saveMessage(ownerId, chatId, { messageId: result.messageId, clientMessageId, direction: "outgoing", type, text: caption, timestamp, status: "sending", source: body.source === "quick_reply" ? "quick_reply" : "manual", sender: "owner", ...(replyContext ? { replyToMessageId: replyContext.messageDocumentId, replyToMessageText: replyContext.text, replyToMessageSender: replyContext.sender, replyToMessageType: replyContext.type } : {}), mediaId: uploaded.mediaId, mediaStoragePath: stored.storagePath, mediaMimeType: stored.mimeType, mediaSize: stored.size, mediaFilename: filename });
+  await saveChat(ownerId, chatId, { customerPhone: chatId, lastMessage: preview, lastMessageAt: timestamp.toISOString(), lastMessageDirection: "outgoing" });
+  await updateSendRequest(ownerId, chatId, clientMessageId, { status: "completed", messageId: result.messageId });
+  return jsonResponse(event, 200, { success: true, messageId: result.messageId, clientMessageId });
 }
 
 async function retrieveMessageMedia(event) {
