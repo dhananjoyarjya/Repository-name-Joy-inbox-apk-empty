@@ -570,7 +570,7 @@ async function retrieveMessageMedia(event) {
 
 function validateChatId(value) {
   const chatId = normalizePhoneNumber(value);
-  if (!/^\\d{6,20}$/.test(chatId)) {
+  if (!/^\d{6,20}$/.test(chatId)) {
     const error = new Error("A valid conversation phone number is required.");
     error.statusCode = 400;
     throw error;
@@ -607,7 +607,7 @@ async function updateChatWorkspace(event) {
     fields.status = body.status;
   }
   if (Object.hasOwn(body, "tags")) {
-    if (!Array.isArray(body.tags) || body.tags.length > 10 || body.tags.some((tag) => typeof tag !== "string" || !tag.trim() || tag.trim().length > 24 || !/^[\\p{L}\\p{N} _-]+$/u.test(tag.trim())) ) {
+    if (!Array.isArray(body.tags) || body.tags.length > 10 || body.tags.some((tag) => typeof tag !== "string" || !tag.trim() || tag.trim().length > 24 || !/^[\p{L}\p{N} _-]+$/u.test(tag.trim())) ) {
       return jsonResponse(event, 400, { error: "Provide up to 10 valid tags (24 characters maximum each)." });
     }
     fields.tags = [...new Set(body.tags.map((tag) => tag.trim().toLowerCase()))];
@@ -639,7 +639,8 @@ async function createChatNote(event) {
 async function deleteChatNote(event) {
   const owner = await authenticateOwner(event);
   const body = parseBody(event);
-  const noteId = String(body?.noteId || "");
+  if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse(event, 400, { error: "A note deletion request is required." });
+  const noteId = String(body.noteId || "");
   if (!/^[0-9a-f-]{36}$/i.test(noteId)) return jsonResponse(event, 400, { error: "A valid note ID is required." });
   const note = await getNamedRecord(owner.uid || owner.sub, "NOTE", noteId);
   if (!note || note.chatId !== validateChatId(body.chatId)) return jsonResponse(event, 404, { error: "Note was not found." });
