@@ -48,6 +48,38 @@ function createWorkspaceChatStore({ client, tableName }) {
       if (typeof contactId !== "string" || !/^[1-9]\d{6,14}$/.test(contactId)) throw new Error("A valid contact ID is required.");
       await client.send(new DeleteCommand({ TableName: table, Key: { PK: `WORKSPACE#${workspaceId}#CONTACTS`, SK: `CONTACT#${contactId}` } }));
     },
+    async listQuickReplies(workspaceId, { limit = 100, nextKey } = {}) {
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Quick Reply page limit must be between 1 and 100.");
+      const pk = `WORKSPACE#${workspaceId}#QUICK_REPLIES`;
+      const result = await client.send(new QueryCommand({
+        TableName: table,
+        KeyConditionExpression: "PK = :pk AND begins_with(SK, :prefix)",
+        ExpressionAttributeValues: { ":pk": pk, ":prefix": "QUICK_REPLY#" },
+        ScanIndexForward: true, Limit: limit,
+        ...(nextKey ? { ExclusiveStartKey: nextKey } : {})
+      }));
+      return { items: result.Items || [], nextKey: result.LastEvaluatedKey || null };
+    },
+    async saveQuickReply(workspaceId, reply) {
+      const id = reply.id || require("crypto").randomUUID();
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("A valid Quick Reply ID is required.");
+      const now = new Date().toISOString();
+      const key = { PK: `WORKSPACE#${workspaceId}#QUICK_REPLIES`, SK: `QUICK_REPLY#${id}` };
+      const item = {
+        ...key, entityType: "WORKSPACE_QUICK_REPLY", workspaceId, id,
+        title: reply.title, shortcut: reply.shortcut, message: reply.message,
+        createdAt: reply.createdAt || now, updatedAt: now
+      };
+      await client.send(new PutCommand({ TableName: table, Item: item }));
+      return item;
+    },
+    async deleteQuickReply(workspaceId, id) {
+      if (typeof id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error("A valid Quick Reply ID is required.");
+      await client.send(new DeleteCommand({
+        TableName: table,
+        Key: { PK: `WORKSPACE#${workspaceId}#QUICK_REPLIES`, SK: `QUICK_REPLY#${id}` }
+      }));
+    },
     async getChat(workspaceId, chatId) {
       const result = await client.send(new GetCommand({
         TableName: table, Key: workspaceChatKey(workspaceId, chatId), ConsistentRead: true
