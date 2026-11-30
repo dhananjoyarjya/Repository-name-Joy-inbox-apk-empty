@@ -490,30 +490,12 @@ async function retrieveMessageMedia(event) {
 }
 
 async function getConnectionStatus(event) {
-  await authenticateOwner(event);
+  const owner = await authenticateOwner(event);
   const whatsapp = await checkWhatsAppConnection();
-  let firestore;
-  try {
-    await getDb().collection("chats").limit(1).get();
-    firestore = { connected: true };
-  } catch (error) {
-    console.error("Firestore diagnostics failed:", error);
-    firestore = {
-      connected: false,
-      error: String(error.message || "Firestore access check failed.").slice(0, 200)
-    };
-  }
-  return jsonResponse(event, 200, {
-    whatsapp,
-    firestore,
-    mediaStorage: {
-      configured: Boolean(
-        process.env.FIREBASE_STORAGE_BUCKET ||
-        process.env.VITE_FIREBASE_STORAGE_BUCKET
-      )
-    },
-    checkedAt: new Date().toISOString()
-  });
+  let database;
+  try { await listChats(owner.uid || owner.sub, { limit: 1 }); database = { connected: true }; }
+  catch (error) { console.error("DynamoDB diagnostics failed:", error); database = { connected: false, error: String(error.message || "DynamoDB access check failed.").slice(0, 200) }; }
+  return jsonResponse(event, 200, { whatsapp, database, mediaStorage: { configured: Boolean(process.env.JOY_INBOX_MEDIA_BUCKET || "joy-inbox-business-media-2026"), provider: "Amazon S3" }, checkedAt: new Date().toISOString() });
 }
 
 async function getGreetingSettings(event) {
