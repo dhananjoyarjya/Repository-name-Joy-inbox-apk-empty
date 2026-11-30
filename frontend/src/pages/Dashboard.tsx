@@ -1824,7 +1824,7 @@ export default function Dashboard() {
                 {view === "chats" ? "Chats" : view === "contacts" ? "Contacts" : view === "archived" ? "Archived chats" : view === "replies" ? "Quick replies" : "Settings"}
               </h1>
             </div>
-            <span className={`connection-indicator ${listError ? "offline" : ""}`} title="Conversation updates use a Firestore listener">
+            <span className={`connection-indicator ${listError ? "offline" : ""}`} title="Conversation updates are refreshed from AWS">
               <i /> {listError ? "Offline" : loadingChats ? "Connecting" : "Live updates"}
             </span>
           </header>
@@ -1967,7 +1967,7 @@ export default function Dashboard() {
                       {connectionStatus.whatsapp.error && <small className="diagnostic-error">Error {connectionStatus.whatsapp.error.code}: {connectionStatus.whatsapp.error.message}</small>}
                     </div>
                     <div className="diagnostic-row">
-                      <span className="diagnostic-title">{connectionStatus.database.connected ? <CircleCheck size={17} /> : <CircleX size={17} />} Firestore</span>
+                      <span className="diagnostic-title">{connectionStatus.database.connected ? <CircleCheck size={17} /> : <CircleX size={17} />} Amazon DynamoDB</span>
                       <strong>{connectionStatus.database.connected ? "Connected" : "Unavailable"}</strong>
                       {connectionStatus.database.error && <small className="diagnostic-error">{connectionStatus.database.error}</small>}
                     </div>
@@ -1978,7 +1978,7 @@ export default function Dashboard() {
                     <p className="helper-text">Checked {new Date(connectionStatus.checkedAt).toLocaleString()}. These are live backend checks. Credentials stay on the server.</p>
                   </>
                 )}
-                {!connectionStatus && !connectionError && <p className="helper-text">Run a live backend check to view the WhatsApp API, Firestore, and media-storage configuration status.</p>}
+                {!connectionStatus && !connectionError && <p className="helper-text">Run a live backend check to view the WhatsApp API, DynamoDB, and media-storage configuration status.</p>}
                 <p className="settings-section-title">Greeting message</p>
                 {greetingLoading ? (
                   <div className="center-state"><Loader2 className="spin" size={18} />Loading greeting settings…</div>
