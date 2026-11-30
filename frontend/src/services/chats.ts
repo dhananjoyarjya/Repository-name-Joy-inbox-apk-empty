@@ -1,175 +1,79 @@
-import {
-  collection,
-  onSnapshot,
-  orderBy,
-  query,
-  limit,
-  startAfter,
-  getDocs,
-  doc,
-  getDoc,
-  where,
-  type Unsubscribe,
-  type QueryDocumentSnapshot,
-  type DocumentData,
-} from "firebase/firestore";
-
-import { db } from "../firebase/config";
+import { auth } from "../firebase/config";
 import type { Chat, ChatMessage } from "../types";
 
+const API_URL = import.meta.env.VITE_API_BASE_URL;
 const MESSAGE_PAGE_SIZE = 50;
 const CHAT_PAGE_SIZE = 50;
 
+async function requestAws<T>(path: string): Promise<T> {
+  if (!API_URL) throw new Error("AWS API URL is not configured.");
+  const user = auth.currentUser;
+  if (!user) throw new Error("Please sign in again.");
+  const token = await user.getIdToken();
+  const response = await fetch(API_URL.replace(/\\/$/, "") + path, { headers: { Authorization: "Bearer " + token } });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(result.error || "AWS data could not be loaded.");
+  return result as T;
+}
+
+function listen<T>(load: () => Promise<T>, onValue: (value: T) => void, onError?: (error: Error) => void): () => void {
+  let active = true;
+  let loading = false;
+  const refresh = async () => {
+    if (!active || loading) return;
+    loading = true;
+    try { const value = await load(); if (active) onValue(value); }
+    catch (error) { if (active) onError?.(error instanceof Error ? error : new Error("AWS data could not be loaded.")); }
+    finally { loading = false; }
+  };
+  void refresh();
+  const timer = window.setInterval(() => { void refresh(); }, 5000);
+  return () => { active = false; window.clearInterval(timer); };
+}
+
 export async function getChatById(chatId: string): Promise<Chat | null> {
-  if (!/^\d{6,20}$/.test(chatId)) return null;
-  const snapshot = await getDoc(doc(db, "chats", chatId));
-  if (!snapshot.exists()) return null;
-  return {
-    id: snapshot.id,
-    ...snapshot.data(),
-  } as Chat;
+  if (!/^\\d{6,20}$/.test(chatId)) return null;
+  try { const result = await requestAws<{ chat: Chat }>("/chat?chatId=" + encodeURIComponent(chatId)); return result.chat || null; }
+  catch (error) { if (error instanceof Error && error.message.includes("not found")) return null; throw error; }
 }
 
-export async function getWhatsAppMessage(
-  chatId: string,
-  messageId: string
-): Promise<ChatMessage | null> {
-  if (!/^\d{6,20}$/.test(chatId) || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) {
-    return null;
-  }
-  const snapshot = await getDoc(doc(db, "chats", chatId, "messages", messageId));
-  if (!snapshot.exists()) return null;
-  return {
-    id: snapshot.id,
-    ...snapshot.data(),
-  } as ChatMessage;
+export async function getWhatsAppMessage(chatId: string, messageId: string): Promise<ChatMessage | null> {
+  if (!/^\\d{6,20}$/.test(chatId) || !/^[A-Za-z0-9._:-]{1,256}$/.test(messageId)) return null;
+  try { const query = new URLSearchParams({ chatId, messageId }); const result = await requestAws<{ message: ChatMessage }>("/message?" + query.toString()); return result.message || null; }
+  catch (error) { if (error instanceof Error && error.message.includes("not found")) return null; throw error; }
 }
 
-export function listenToChats(
-  callback: (
-    chats: Chat[],
-    oldestDocument: QueryDocumentSnapshot<DocumentData> | null,
-    hasOlder: boolean
-  ) => void,
-  onError?: (error: Error) => void
-): Unsubscribe {
-  const chatsQuery = query(
-    collection(db, "chats"),
-    orderBy("lastMessageAt", "desc"),
-    limit(CHAT_PAGE_SIZE)
-  );
-
-  return onSnapshot(
-    chatsQuery,
-    (snapshot) => {
-      const chats = snapshot.docs.map((document) => ({
-        id: document.id,
-        ...document.data(),
-      })) as Chat[];
-
-      callback(chats, snapshot.docs.at(-1) || null, snapshot.size === CHAT_PAGE_SIZE);
-    },
-    (error) => onError?.(error)
-  );
+export function listenToChats(callback: (chats: Chat[], cursor: string | null, hasOlder: boolean) => void, onError?: (error: Error) => void): () => void {
+  return listen(async () => {
+    const result = await requestAws<{ chats: Chat[]; nextCursor: string | null }>("/chats?limit=" + CHAT_PAGE_SIZE);
+    return { ...result, chats: [...result.chats].sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime()) };
+  }, (page) => callback(page.chats, page.nextCursor, Boolean(page.nextCursor)), onError);
 }
 
-export async function loadOlderChats(cursor: QueryDocumentSnapshot<DocumentData>) {
-  const olderQuery = query(
-    collection(db, "chats"),
-    orderBy("lastMessageAt", "desc"),
-    startAfter(cursor),
-    limit(CHAT_PAGE_SIZE)
-  );
-  const snapshot = await getDocs(olderQuery);
-  const chats = snapshot.docs.map((document) => ({
-    id: document.id,
-    ...document.data(),
-  })) as Chat[];
-  return {
-    chats,
-    cursor: snapshot.docs.at(-1) || cursor,
-    hasOlder: snapshot.size === CHAT_PAGE_SIZE,
-  };
+export async function loadOlderChats(cursor: string) {
+  const query = new URLSearchParams({ limit: String(CHAT_PAGE_SIZE), cursor });
+  const page = await requestAws<{ chats: Chat[]; nextCursor: string | null }>("/chats?" + query.toString());
+  const chats = [...page.chats].sort((a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime());
+  return { chats, cursor: page.nextCursor || cursor, hasOlder: Boolean(page.nextCursor) };
 }
 
-export function listenToMessages(
-  chatId: string,
-  callback: (
-    messages: ChatMessage[],
-    oldestDocument: QueryDocumentSnapshot<DocumentData> | null,
-    hasOlder: boolean
-  ) => void,
-  onError?: (error: Error) => void
-): Unsubscribe {
-  const messagesQuery = query(
-    collection(db, "chats", chatId, "messages"),
-    orderBy("timestamp", "desc"),
-    limit(MESSAGE_PAGE_SIZE)
-  );
-
-  return onSnapshot(
-    messagesQuery,
-    (snapshot) => {
-      const messages = snapshot.docs.map((document) => ({
-        id: document.id,
-        ...document.data(),
-      })) as ChatMessage[];
-
-      callback(messages.reverse(), snapshot.docs.at(-1) || null, snapshot.size === MESSAGE_PAGE_SIZE);
-    },
-    (error) => onError?.(error)
-  );
+export function listenToMessages(chatId: string, callback: (messages: ChatMessage[], cursor: string | null, hasOlder: boolean) => void, onError?: (error: Error) => void): () => void {
+  return listen(async () => {
+    const query = new URLSearchParams({ chatId, limit: String(MESSAGE_PAGE_SIZE), order: "desc" });
+    return requestAws<{ messages: ChatMessage[]; nextCursor: string | null }>("/messages?" + query.toString());
+  }, (page) => callback([...page.messages].reverse(), page.nextCursor, Boolean(page.nextCursor)), onError);
 }
 
-export function listenToPinnedMessages(
-  chatId: string,
-  callback: (messages: ChatMessage[]) => void,
-  onError?: (error: Error) => void
-): Unsubscribe {
-  const pinnedMessagesQuery = query(
-    collection(db, "chats", chatId, "messages"),
-    where("pinned", "==", true)
-  );
-
-  return onSnapshot(
-    pinnedMessagesQuery,
-    (snapshot) => {
-      const messages = snapshot.docs.map((document) => ({
-        id: document.id,
-        ...document.data(),
-      })) as ChatMessage[];
-      callback(messages.sort((a, b) => {
-        const aTime = a.timestamp instanceof Date
-          ? a.timestamp.getTime()
-          : a.timestamp?.toDate().getTime() || 0;
-        const bTime = b.timestamp instanceof Date
-          ? b.timestamp.getTime()
-          : b.timestamp?.toDate().getTime() || 0;
-        return aTime - bTime || a.id.localeCompare(b.id);
-      }));
-    },
-    (error) => onError?.(error)
-  );
+export function listenToPinnedMessages(chatId: string, callback: (messages: ChatMessage[]) => void, onError?: (error: Error) => void): () => void {
+  return listen(async () => {
+    const query = new URLSearchParams({ chatId, limit: "100", order: "desc" });
+    const page = await requestAws<{ messages: ChatMessage[] }>("/messages?" + query.toString());
+    return page.messages.filter((message) => message.pinned).sort((a, b) => new Date(a.timestamp || 0).getTime() - new Date(b.timestamp || 0).getTime());
+  }, callback, onError);
 }
 
-export async function loadOlderMessages(
-  chatId: string,
-  cursor: QueryDocumentSnapshot<DocumentData>
-) {
-  const olderQuery = query(
-    collection(db, "chats", chatId, "messages"),
-    orderBy("timestamp", "desc"),
-    startAfter(cursor),
-    limit(MESSAGE_PAGE_SIZE)
-  );
-  const snapshot = await getDocs(olderQuery);
-  const messages = snapshot.docs.map((document) => ({
-    id: document.id,
-    ...document.data(),
-  })) as ChatMessage[];
-  return {
-    messages: messages.reverse(),
-    cursor: snapshot.docs.at(-1) || cursor,
-    hasOlder: snapshot.size === MESSAGE_PAGE_SIZE,
-  };
+export async function loadOlderMessages(chatId: string, cursor: string) {
+  const query = new URLSearchParams({ chatId, limit: String(MESSAGE_PAGE_SIZE), order: "desc", cursor });
+  const page = await requestAws<{ messages: ChatMessage[]; nextCursor: string | null }>("/messages?" + query.toString());
+  return { messages: [...page.messages].reverse(), cursor: page.nextCursor || cursor, hasOlder: Boolean(page.nextCursor) };
 }
