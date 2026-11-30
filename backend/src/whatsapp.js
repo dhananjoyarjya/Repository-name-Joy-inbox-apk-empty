@@ -41,9 +41,9 @@ async function readSendResponse(response, startedAt, type, fallbackMessage) {
   return result;
 }
 
-async function sendWhatsAppText(to, text, contextMessageId) {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneNumberId = process.env.PHONE_NUMBER_ID;
+async function sendWhatsAppText(to, text, contextMessageId, credentials) {
+  const accessToken = credentials?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = credentials?.phoneNumberId || process.env.PHONE_NUMBER_ID;
 
   if (!accessToken || !phoneNumberId) {
     throw definitiveError("WhatsApp API credentials are missing.");
@@ -108,9 +108,9 @@ async function sendWhatsAppText(to, text, contextMessageId) {
   };
 }
 
-async function sendWhatsAppMedia(to, type, mediaId, caption, filename, contextMessageId) {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneNumberId = process.env.PHONE_NUMBER_ID;
+async function sendWhatsAppMedia(to, type, mediaId, caption, filename, contextMessageId, credentials) {
+  const accessToken = credentials?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = credentials?.phoneNumberId || process.env.PHONE_NUMBER_ID;
   const recipient = normalizePhoneNumber(to);
 
   if (!accessToken || !phoneNumberId) {
@@ -171,10 +171,10 @@ async function sendWhatsAppMedia(to, type, mediaId, caption, filename, contextMe
 }
 
 
-function getTemplateConfiguration() {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  const businessAccountId = process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
-  const phoneNumberId = process.env.PHONE_NUMBER_ID;
+function getTemplateConfiguration(credentials) {
+  const accessToken = credentials?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const businessAccountId = credentials?.businessAccountId || process.env.WHATSAPP_BUSINESS_ACCOUNT_ID;
+  const phoneNumberId = credentials?.phoneNumberId || process.env.PHONE_NUMBER_ID;
   if (!accessToken || !businessAccountId || !phoneNumberId) {
     const error = new Error("WhatsApp Business Account ID and API access token are required for template management.");
     error.statusCode = 503;
@@ -183,8 +183,8 @@ function getTemplateConfiguration() {
   return { accessToken, businessAccountId, phoneNumberId };
 }
 
-async function listWhatsAppTemplates() {
-  const { accessToken, businessAccountId } = getTemplateConfiguration();
+async function listWhatsAppTemplates(credentials) {
+  const { accessToken, businessAccountId } = getTemplateConfiguration(credentials);
   const templates = [];
   let nextUrl = `https://graph.facebook.com/${GRAPH_API_VERSION}/${encodeURIComponent(businessAccountId)}/message_templates?fields=name,status,language,category,components&limit=100`;
   for (let page = 0; nextUrl && page < 10; page += 1) {
@@ -207,8 +207,8 @@ async function listWhatsAppTemplates() {
   }));
 }
 
-async function sendWhatsAppTemplate(to, name, language, components = []) {
-  const { accessToken, phoneNumberId } = getTemplateConfiguration();
+async function sendWhatsAppTemplate(to, name, language, components = [], credentials) {
+  const { accessToken, phoneNumberId } = getTemplateConfiguration(credentials);
   const recipient = normalizePhoneNumber(to);
   if (!recipient || !/^[a-z0-9_]{1,512}$/.test(String(name || "")) || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(String(language || ""))) {
     throw definitiveError("A valid recipient, approved template name, and language are required.");
@@ -216,7 +216,7 @@ async function sendWhatsAppTemplate(to, name, language, components = []) {
   if (!Array.isArray(components) || components.length > 10 || components.some((item) => !item || typeof item !== "object" || Array.isArray(item) || !["header", "body", "button"].includes(item.type) || !Array.isArray(item.parameters || []) || (item.parameters || []).length > 10)) {
     throw definitiveError("Template components are invalid.");
   }
-  const approved = await listWhatsAppTemplates();
+  const approved = await listWhatsAppTemplates(credentials);
   if (!approved.some((item) => item.name === name && item.language === language && item.status === "APPROVED")) {
     throw definitiveError("Only templates approved by WhatsApp can be sent.");
   }
@@ -248,9 +248,9 @@ async function sendWhatsAppTemplate(to, name, language, components = []) {
   return { messageId, response: result };
 }
 
-async function checkWhatsAppConnection() {
-  const accessToken = process.env.WHATSAPP_ACCESS_TOKEN;
-  const phoneNumberId = process.env.PHONE_NUMBER_ID;
+async function checkWhatsAppConnection(credentials) {
+  const accessToken = credentials?.accessToken || process.env.WHATSAPP_ACCESS_TOKEN;
+  const phoneNumberId = credentials?.phoneNumberId || process.env.PHONE_NUMBER_ID;
   if (!accessToken || !phoneNumberId) {
     return {
       connected: false,
