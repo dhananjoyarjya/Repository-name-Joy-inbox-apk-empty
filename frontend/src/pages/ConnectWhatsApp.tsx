@@ -26,6 +26,7 @@ function readSignupEvent(raw: unknown): { wabaId?: string; phoneNumberId?: strin
   }
   if (!data || typeof data !== "object") return {};
   const root = data as Record<string, unknown>;
+  if (root.type !== "WA_EMBEDDED_SIGNUP" || root.event !== "FINISH") return {};
   const nested = root.data && typeof root.data === "object" ? root.data as Record<string, unknown> : {};
   const wabaId = nested.waba_id ?? nested.wabaId ?? root.waba_id ?? root.wabaId;
   const phoneNumberId = nested.phone_number_id ?? nested.phoneNumberId ?? root.phone_number_id ?? root.phoneNumberId;
