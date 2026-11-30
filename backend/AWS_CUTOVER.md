@@ -10,7 +10,7 @@ This repository now contains the AWS-backed application paths. The following liv
 - DynamoDB table: `JoyInboxMessages` with string partition key `PK` and string sort key `SK`
 - S3 media bucket: `joy-inbox-business-media-2026`
 
-The Lambda execution role needs DynamoDB `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, and `Query` on the table, plus S3 `PutObject`, `GetObject`, and `DeleteObject` on the media bucket. Keep the existing CloudWatch Logs permissions.
+The Lambda execution role needs DynamoDB `GetItem`, `PutItem`, `UpdateItem`, `DeleteItem`, and `Query` on the table, plus S3 `PutObject`, `GetObject`, and `DeleteObject` on the media bucket. For team invitations/deactivation, also grant `cognito-idp:AdminCreateUser` and `cognito-idp:AdminDisableUser` on the existing Cognito User Pool. Keep the existing CloudWatch Logs permissions.
 
 ## Lambda environment
 
@@ -93,8 +93,9 @@ The staged release branch adds:
 - Private internal notes stored as owner-scoped DynamoDB records; they are not sent to WhatsApp.
 - An approved-template list and template-send endpoint. Sending checks the live WABA template list and rejects templates that are not APPROVED.
 - Incoming-message automation rules for keyword matching and three safe actions: set conversation status, add a customer tag, or send a text reply inside WhatsApp's 24-hour customer-service window. Send actions use idempotency keys to reduce duplicate replies.
+- Cognito team invitations with admin/agent roles, shared owner-scoped inbox data, and server-side role checks. The owner invites users; disabled member records are rejected by API authentication.
 - An inbox overview for conversation counts, unread counts, pinned/archived conversations, statuses, and recent activity. It is a conversation-level overview, not message-delivery or revenue analytics.
 
 The template UI accepts a JSON array of WhatsApp template components for dynamic parameters. Template sends require WHATSAPP_BUSINESS_ACCOUNT_ID; this value is intentionally a placeholder in .env.example and must be taken from the user's Meta Business account, not guessed.
 
-These additions are code only until the pull request is reviewed/merged, the Lambda package is deployed, the required environment variable is set, and live smoke tests pass. Team invitations and per-agent authentication/permissions, queued campaigns with opt-in enforcement, scheduled/delayed workflows, full-funnel analytics, and paid subscriptions/payment processing are not enabled by this change and require their own secure integration and provider configuration.
+These additions are code only until the pull request is reviewed/merged, the Lambda package is deployed, the required environment variable is set, and live smoke tests pass. Queued campaigns with explicit opt-in enforcement, scheduled/delayed workflows, full-funnel analytics, and paid subscriptions/payment processing are not enabled by this change and require their own secure integration and provider configuration.
