@@ -5,6 +5,7 @@ const {
   PutCommand,
   QueryCommand,
   DeleteCommand,
+  UpdateCommand,
 } = require("@aws-sdk/lib-dynamodb");
 const {
   S3Client,
@@ -48,6 +49,39 @@ async function putRecord(item, options = {}) {
     ...(options.condition ? { ConditionExpression: options.condition } : {}),
   }));
   return item;
+}
+
+async function createRecordIfAbsent(item) {
+  if (!item || typeof item !== "object") throw new TypeError("A record is required.");
+  assertKey(item.PK, item.SK);
+  try {
+    await documentClient.send(new PutCommand({
+      TableName: TABLE_NAME,
+      Item: { ...item, updatedAt: new Date().toISOString() },
+      ConditionExpression: "attribute_not_exists(PK) AND attribute_not_exists(SK)",
+    }));
+    return true;
+  } catch (error) {
+    if (error.name === "ConditionalCheckFailedException") return false;
+    throw error;
+  }
+}
+
+async function updateRecord(PK, SK, fields) {
+  assertKey(PK, SK);
+  if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new TypeError("Update fields are required.");
+  const entries = Object.entries({ ...fields, updatedAt: new Date().toISOString() });
+  if (!entries.length) return;
+  const names = {};
+  const values = {};
+  const sets = entries.map(([key, value], index) => { names["#f" + index] = key; values[":v" + index] = value; return "#f" + index + " = :v" + index; });
+  await documentClient.send(new UpdateCommand({
+    TableName: TABLE_NAME,
+    Key: { PK, SK },
+    UpdateExpression: "SET " + sets.join(", "),
+    ExpressionAttributeNames: names,
+    ExpressionAttributeValues: values,
+  }));
 }
 
 async function queryPartition(PK, options = {}) {
@@ -120,6 +154,8 @@ async function createMediaDownloadUrl({ userId, key }) {
 module.exports = {
   getRecord,
   putRecord,
+  createRecordIfAbsent,
+  updateRecord,
   queryPartition,
   deleteRecord,
   createMediaUploadUrl,
