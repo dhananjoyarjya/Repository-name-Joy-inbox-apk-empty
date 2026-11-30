@@ -3,6 +3,35 @@ import { getAccessToken } from "./auth";
 import type { ReplyContext } from "../types";
 
 const API_URL = import.meta.env.VITE_API_BASE_URL;
+export interface CustomerWhatsAppConnection {
+  connected: boolean;
+  phoneNumberId: string;
+  businessAccountId: string;
+  displayPhoneNumber: string | null;
+  verifiedName: string | null;
+}
+
+export async function connectCustomerWhatsApp(input: {
+  code: string;
+  wabaId: string;
+  phoneNumberId: string;
+}): Promise<CustomerWhatsAppConnection> {
+  if (!API_URL) throw new Error("AWS API URL is not configured.");
+  const idToken = getAccessToken();
+  const response = await fetch(`${API_URL.replace(/\/$/, "")}/customer/whatsapp/connect`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` },
+    body: JSON.stringify(input),
+  });
+  const result = await response.json().catch(() => ({})) as CustomerWhatsAppConnection & { error?: string };
+  if (!response.ok) throw new Error(result.error || "WhatsApp account could not be connected.");
+  if (result.connected !== true || !/^\d{5,32}$/.test(result.phoneNumberId) ||
+      !/^\d{5,32}$/.test(result.businessAccountId)) {
+    throw new Error("The server returned an invalid WhatsApp connection response.");
+  }
+  return result;
+}
+
 const MAX_MEDIA_BYTES = 3 * 1024 * 1024;
 const MEDIA_TYPES = new Set([
   "image/jpeg",
