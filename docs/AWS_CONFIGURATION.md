@@ -6,7 +6,7 @@
 |---|---|---|
 | Region | `ap-south-1` | Source and examples |
 | Lambda | `joy-inbox-api` | Deployment docs |
-| Cognito trigger Lambda | `joy-inbox-cognito-trigger` | User-provided target; no trigger implementation or deployment workflow is present in this repository |
+| Cognito trigger Lambda | `joy-inbox-cognito-trigger` | Optional idempotent PostConfirmation package prepared; lazy API workspace creation is sufficient and the trigger is not deployed by this repository |
 | Function URL | `https://g3n655bvujiyduuoufhk53ahpy0mkzll.lambda-url.ap-south-1.on.aws/` | Read-only route probes returned AWS `403 Forbidden`; live auth/resource policy is unverified |
 | DynamoDB | `JoyInboxMessages`, string `PK` and `SK` | Source and migration code |
 | S3 | `joy-inbox-business-media-2026` | Runtime default and docs |
@@ -28,7 +28,7 @@ JOY_INBOX_MEDIA_BUCKET=joy-inbox-business-media-2026
 COGNITO_USER_POOL_ID=ap-south-1_LGKtTD04s
 COGNITO_APP_CLIENT_ID=79jc22fi35794gtpjjis6lh3k
 COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf
-CORS_ORIGINS=https://joy-inbox-apk-empty.pages.dev
+CORS_ORIGINS=https://joy-inbox.pages.dev,https://joy-inbox-apk-empty.pages.dev
 ```
 
 Provider values must be supplied by the owner; do not use the placeholders in `.env.example`:

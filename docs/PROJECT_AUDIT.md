@@ -39,6 +39,14 @@
 
 These are source and mock-based checks. They do not prove live Cognito, DynamoDB, S3, Lambda, Meta, Razorpay, WhatsApp, or FCM behavior.
 
+## Live read-only probe status
+
+- `2026-12-02`: the candidate Cognito authorization URL returned HTTP 403 and redirected to Cognito's `invalid_request` login-unavailable error page.
+- The live result proves Cognito rejected the authorization request before the UI could initialize. The owner must inspect App Client settings, callback/sign-out URLs, Managed Login style assignment, domain configuration and CloudTrail.
+- `2026-12-02`: both `https://joy-inbox.pages.dev/` and `https://joy-inbox-apk-empty.pages.dev/` returned HTTP 200. Their GitHub/Cloudflare connection state is not proven because Cloudflare API credentials were unavailable.
+- `2026-12-02`: the candidate Lambda Function URL returned AWS `403 Forbidden` with `AccessDeniedException`; authenticated route execution remains blocked at the Function URL/resource policy.
+- AWS CLI credentials were unavailable, so live Cognito, DynamoDB, S3, IAM, Secrets Manager and Lambda configuration cannot be claimed as inspected or changed.
+
 ## Remaining owner actions
 
 1. Verify the AWS account, live resources, Lambda execution role, current Function URL authorization/resource policy, and Cloudflare project configuration. Do not change the Function URL.

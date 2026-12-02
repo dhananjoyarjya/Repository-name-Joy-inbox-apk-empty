@@ -1,6 +1,6 @@
 const COGNITO_DOMAIN = import.meta.env.VITE_COGNITO_DOMAIN || "https://ap-south-1lgkttd04s.auth.ap-south-1.amazoncognito.com";
 const COGNITO_CLIENT_ID = import.meta.env.VITE_COGNITO_APP_CLIENT_ID || "79jc22fi35794gtpjjis6lh3k";
-const REDIRECT_URI = window.location.origin;
+const REDIRECT_URI = import.meta.env.VITE_COGNITO_REDIRECT_URI || window.location.origin;
 
 const SESSION_KEY = "joy-inbox-cognito-session";
 const STATE_KEY = "joy-inbox-cognito-state";
@@ -116,6 +116,15 @@ export async function startCognitoSignup(): Promise<void> {
 
 export async function completeCognitoCallback(): Promise<void> {
   const currentUrl = new URL(window.location.href);
+  const oauthError = currentUrl.searchParams.get("error");
+  if (oauthError) {
+    const description = currentUrl.searchParams.get("error_description");
+    sessionStorage.removeItem(STATE_KEY);
+    sessionStorage.removeItem(VERIFIER_KEY);
+    sessionStorage.removeItem(NONCE_KEY);
+    window.history.replaceState({}, document.title, currentUrl.pathname);
+    throw new Error(description || `Cognito authorization failed (${oauthError}).`);
+  }
   const code = currentUrl.searchParams.get("code");
   if (!code) return;
   const returnedState = currentUrl.searchParams.get("state");
@@ -231,4 +240,4 @@ export async function signOutCognito(): Promise<void> {
   const url = new URL(COGNITO_DOMAIN + "/logout");
   url.search = new URLSearchParams({ client_id: COGNITO_CLIENT_ID, logout_uri: REDIRECT_URI }).toString();
   window.location.assign(url.toString());
-    }
+}

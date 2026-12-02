@@ -3,6 +3,7 @@
 const { CognitoJwtVerifier } = require("aws-jwt-verify");
 const { getNamedRecord, saveNamedRecord } = require("./awsRepository");
 const { OWNER_SUB } = require("./owner");
+const { startTrial } = require("./subscription");
 
 let verifier;
 
@@ -37,7 +38,10 @@ async function verifyCognitoIdToken(token) {
 async function ensureCustomerWorkspace(claims) {
   const tenantId = claims.sub;
   const existing = await getNamedRecord(tenantId, "WORKSPACE", "profile");
-  if (existing) return existing;
+  if (existing) {
+    await ensureAutomaticTrial(tenantId, claims);
+    return existing;
+  }
 
   const email = String(claims.email || "").trim().toLowerCase();
   const workspace = {
@@ -47,14 +51,28 @@ async function ensureCustomerWorkspace(claims) {
     ownerEmail: email,
     status: "active",
     createdAt: new Date().toISOString(),
-    onboardingStatus: "subscription_required"
+    onboardingStatus: "trial_active"
   };
   try {
     await saveNamedRecord(tenantId, "WORKSPACE", "profile", workspace, { createOnly: true });
   } catch (error) {
     if (error.statusCode !== 409) throw error;
   }
+  await ensureAutomaticTrial(tenantId, claims);
   return (await getNamedRecord(tenantId, "WORKSPACE", "profile")) || workspace;
+}
+
+async function ensureAutomaticTrial(tenantId, claims) {
+  const existing = await getNamedRecord(tenantId, "SUBSCRIPTION", "current");
+  if (existing) return existing;
+  try {
+    return await startTrial(tenantId, "lite", {
+      email: String(claims.email || "").trim().toLowerCase()
+    });
+  } catch (error) {
+    if (error.code === "TRIAL_ALREADY_USED") return getNamedRecord(tenantId, "SUBSCRIPTION", "current");
+    throw error;
+  }
 }
 
 async function assertCognitoOwner(claims) {

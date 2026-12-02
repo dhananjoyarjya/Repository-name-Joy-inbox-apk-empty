@@ -24,7 +24,7 @@ JOY_INBOX_MEDIA_BUCKET=joy-inbox-business-media-2026
 COGNITO_USER_POOL_ID=ap-south-1_LGKtTD04s
 COGNITO_APP_CLIENT_ID=79jc22fi35794gtpjjis6lh3k
 COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf
-CORS_ORIGINS=https://joy-inbox-apk-empty.pages.dev
+CORS_ORIGINS=https://joy-inbox.pages.dev,https://joy-inbox-apk-empty.pages.dev
 ```
 
 Set the provider variables listed in [`docs/ENVIRONMENT_VARIABLES.md`](../docs/ENVIRONMENT_VARIABLES.md) only after the owner confirms the real values. `META_APP_SECRET` is used for Meta code exchange and webhook HMAC; `WHATSAPP_VERIFY_TOKEN` is used by `GET /webhook`. The legacy `PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN`, and `WHATSAPP_BUSINESS_ACCOUNT_ID` are owner-workspace fallbacks only. Customer WhatsApp tokens are stored in per-tenant Secrets Manager entries. Razorpay credentials and merchant-created monthly plan IDs are owner-provided. Firebase Admin credentials are required only for FCM delivery or the one-time migration; Firebase is not the application sign-in, database, or runtime media store.
@@ -36,8 +36,9 @@ Set the provider variables listed in [`docs/ENVIRONMENT_VARIABLES.md`](../docs/E
 - Client secret: none
 - OAuth flow: Authorization code grant with PKCE
 - Scopes: `openid email phone`
-- Callback URL: `https://joy-inbox-apk-empty.pages.dev`
-- Sign-out URL: `https://joy-inbox-apk-empty.pages.dev`
+- Canonical callback URL: `https://joy-inbox.pages.dev`
+- Canonical sign-out URL: `https://joy-inbox.pages.dev`
+- Legacy callback/sign-out origins may remain temporarily at `https://joy-inbox-apk-empty.pages.dev` only if already deployed and explicitly allowed.
 
 The owner-only frontend and API both enforce Cognito subject `9113ad9a-50b1-703d-cbda-b97bfafa3eaf`.
 
@@ -70,7 +71,7 @@ Set these build variables on the Cloudflare Pages project:
 VITE_API_BASE_URL=https://g3n655bvujiyduuoufhk53ahpy0mkzll.lambda-url.ap-south-1.on.aws/
 VITE_COGNITO_DOMAIN=https://ap-south-1lgkttd04s.auth.ap-south-1.amazoncognito.com
 VITE_COGNITO_APP_CLIENT_ID=79jc22fi35794gtpjjis6lh3k
-VITE_COGNITO_REDIRECT_URI=https://joy-inbox-apk-empty.pages.dev
+VITE_COGNITO_REDIRECT_URI=https://joy-inbox.pages.dev
 VITE_COGNITO_OWNER_SUB=9113ad9a-50b1-703d-cbda-b97bfafa3eaf
 ```
 

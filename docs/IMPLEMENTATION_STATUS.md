@@ -29,6 +29,14 @@ Local test mocks and a static build do not prove live Cognito, AWS, Meta, Razorp
 - No production Lambda or Cloudflare deployment was performed. The source-built Cloudflare assets use only whatever public environment values were available to the local build; they are not deployed.
 - The exact AWS resource account ID is needed to finalize the IAM policy ARNs. Existing role policies must be reviewed before attaching any proposal.
 
+## Master-prompt follow-up
+
+- New verified Cognito customers now receive an automatic Lite 7-day trial immediately when their workspace is created or first lazily verified.
+- Cognito callback handling now displays OAuth authorization errors and removes temporary PKCE/OAuth state; the canonical redirect default is `https://joy-inbox.pages.dev`.
+- A separate PostConfirmation trigger is optional because lazy API workspace creation already provides duplicate-safe workspace and trial creation. An idempotent trigger package is prepared but is not deployed.
+- The clean API Lambda ZIP and separate Cognito trigger ZIP both pass archive integrity checks.
+- AWS, Cognito, Cloudflare, Meta and Razorpay live behavior remains blocked until account credentials and owner approval are available.
+
 ## Commit and worktree state
 
 - Base/latest existing commit: `a4033ba` (`Harden tenant billing and media boundaries`).
