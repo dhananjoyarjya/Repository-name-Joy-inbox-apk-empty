@@ -13,6 +13,7 @@ function recordKey(ownerId, kind, id) {
 }
 
 const repositoryFilename = require.resolve("../src/awsRepository");
+const razorpaySecrets = require("../src/razorpaySecrets");
 const repositoryMock = new Module(repositoryFilename);
 repositoryMock.filename = repositoryFilename;
 repositoryMock.loaded = true;
@@ -94,6 +95,125 @@ test("Razorpay subscription creation uses configured plan and tenant notes", asy
   assert.equal(payload.plan_id, "plan_test_owner_configured");
   assert.deepEqual(payload.notes, { tenantId: "tenant-a", planId: "pro" });
   assert.ok(writes.some((write) => write.ownerId === "tenant-a" && write.kind === "SUBSCRIPTION"));
+});
+
+test("Razorpay test credentials and plan IDs load from the configured Secrets Manager secret", async (t) => {
+  const originalFetch = global.fetch;
+  const originalSecretReader = razorpaySecrets.getRazorpaySecret;
+  const previous = {
+    secretId: process.env.RAZORPAY_SECRET_ID,
+    mode: process.env.RAZORPAY_MODE,
+    liveEnabled: process.env.RAZORPAY_LIVE_ENABLED
+  };
+  t.after(() => {
+    global.fetch = originalFetch;
+    razorpaySecrets.getRazorpaySecret = originalSecretReader;
+    for (const [key, value] of [
+      ["RAZORPAY_SECRET_ID", previous.secretId],
+      ["RAZORPAY_MODE", previous.mode],
+      ["RAZORPAY_LIVE_ENABLED", previous.liveEnabled]
+    ]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.RAZORPAY_SECRET_ID = "joy-inbox/razorpay/test";
+  process.env.RAZORPAY_MODE = "test";
+  delete process.env.RAZORPAY_LIVE_ENABLED;
+  records.clear();
+  writes.length = 0;
+  let loadedSecretId;
+  razorpaySecrets.getRazorpaySecret = async (secretId) => {
+    loadedSecretId = secretId;
+    return {
+      mode: "test",
+      keyId: "rzp_test_from_secrets",
+      keySecret: "secret-manager-key",
+      webhookSecret: "secret-manager-webhook",
+      planIds: {
+        lite: "plan_lite_test",
+        starter: "plan_starter_test",
+        growth: "plan_growth_test",
+        business: "plan_business_test",
+        pro: "plan_pro_test"
+      }
+    };
+  };
+  let request;
+  global.fetch = async (_url, options) => {
+    request = options;
+    return response({ id: "sub_secret_configured" });
+  };
+
+  const created = await createSubscription("tenant-secrets", "pro");
+  assert.equal(loadedSecretId, "joy-inbox/razorpay/test");
+  assert.equal(JSON.parse(request.body).plan_id, "plan_pro_test");
+  assert.equal(request.headers.Authorization, "Basic " + Buffer.from("rzp_test_from_secrets:secret-manager-key").toString("base64"));
+  assert.equal(created.keyId, "rzp_test_from_secrets");
+});
+
+test("Razorpay live mode is rejected until explicitly enabled", async (t) => {
+  const originalSecretReader = razorpaySecrets.getRazorpaySecret;
+  const previous = {
+    secretId: process.env.RAZORPAY_SECRET_ID,
+    mode: process.env.RAZORPAY_MODE,
+    liveEnabled: process.env.RAZORPAY_LIVE_ENABLED
+  };
+  t.after(() => {
+    razorpaySecrets.getRazorpaySecret = originalSecretReader;
+    for (const [key, value] of [
+      ["RAZORPAY_SECRET_ID", previous.secretId],
+      ["RAZORPAY_MODE", previous.mode],
+      ["RAZORPAY_LIVE_ENABLED", previous.liveEnabled]
+    ]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.RAZORPAY_SECRET_ID = "joy-inbox/razorpay/live";
+  process.env.RAZORPAY_MODE = "live";
+  delete process.env.RAZORPAY_LIVE_ENABLED;
+  razorpaySecrets.getRazorpaySecret = async () => ({
+    mode: "live",
+    keyId: "rzp_live_unapproved",
+    keySecret: "live-secret",
+    webhookSecret: "live-webhook",
+    planIds: { pro: "plan_pro_live" }
+  });
+
+  await assert.rejects(
+    () => createSubscription("tenant-live", "pro"),
+    (error) => error.statusCode === 503 && error.code === "RAZORPAY_LIVE_DISABLED"
+  );
+});
+
+test("Lambda refuses Razorpay credentials supplied only through environment variables", async (t) => {
+  const previous = {
+    functionName: process.env.AWS_LAMBDA_FUNCTION_NAME,
+    secretId: process.env.RAZORPAY_SECRET_ID,
+    keyId: process.env.RAZORPAY_KEY_ID,
+    keySecret: process.env.RAZORPAY_KEY_SECRET
+  };
+  t.after(() => {
+    for (const [key, value] of [
+      ["AWS_LAMBDA_FUNCTION_NAME", previous.functionName],
+      ["RAZORPAY_SECRET_ID", previous.secretId],
+      ["RAZORPAY_KEY_ID", previous.keyId],
+      ["RAZORPAY_KEY_SECRET", previous.keySecret]
+    ]) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.AWS_LAMBDA_FUNCTION_NAME = "joy-inbox-api";
+  delete process.env.RAZORPAY_SECRET_ID;
+  process.env.RAZORPAY_KEY_ID = "rzp_test_legacy_env_key";
+  process.env.RAZORPAY_KEY_SECRET = "legacy-env-secret";
+
+  await assert.rejects(
+    () => createSubscription("tenant-env-only", "pro"),
+    (error) => error.statusCode === 503 && error.code === "RAZORPAY_NOT_CONFIGURED"
+  );
 });
 
 test("Razorpay cancellation requests the selected cycle behavior", async (t) => {

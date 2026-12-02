@@ -1,0 +1,118 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Non-destructive Cognito-authorized HTTP API for the existing Joy Inbox Lambda.
+
+Parameters:
+  ExistingLambdaArn:
+    Type: String
+    Description: ARN of the existing joy-inbox-api Lambda function. This stack does not create or replace the function.
+  CognitoUserPoolId:
+    Type: String
+    Default: ap-south-1_LGKtTD04s
+    Description: Existing Cognito User Pool ID.
+  CognitoAppClientId:
+    Type: String
+    Default: 79jc22fi35794gtpjjis6lh3k
+    Description: Existing public Cognito app client ID used as the JWT audience.
+  CloudflarePagesOrigin:
+    Type: String
+    Default: https://repository-name-joy-inbox-apk-empty.pages.dev
+    Description: Exact production Cloudflare Pages origin; confirm it before stack creation.
+
+Resources:
+  JoyInboxHttpApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: joy-inbox-api
+      ProtocolType: HTTP
+      Description: Cognito JWT-protected Joy Inbox API with signed public provider webhooks.
+      CorsConfiguration:
+        AllowCredentials: false
+        AllowHeaders:
+          - Authorization
+          - Content-Type
+        AllowMethods:
+          - GET
+          - POST
+          - DELETE
+          - OPTIONS
+        AllowOrigins:
+          - !Ref CloudflarePagesOrigin
+        MaxAge: 600
+
+  CognitoJwtAuthorizer:
+    Type: AWS::ApiGatewayV2::Authorizer
+    Properties:
+      ApiId: !Ref JoyInboxHttpApi
+      Name: joy-inbox-cognito-jwt
+      AuthorizerType: JWT
+      IdentitySource:
+        - "$request.header.Authorization"
+      JwtConfiguration:
+        Audience:
+          - !Ref CognitoAppClientId
+        Issuer: !Sub "https://cognito-idp.${AWS::Region}.amazonaws.com/${CognitoUserPoolId}"
+
+  JoyInboxLambdaIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref JoyInboxHttpApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !Ref ExistingLambdaArn
+      PayloadFormatVersion: "2.0"
+      TimeoutInMillis: 29000
+
+  ProtectedDefaultRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref JoyInboxHttpApi
+      RouteKey: "$default"
+      AuthorizationType: JWT
+      AuthorizerId: !Ref CognitoJwtAuthorizer
+      Target: !Sub "integrations/${JoyInboxLambdaIntegration}"
+
+  MetaWebhookVerificationRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref JoyInboxHttpApi
+      RouteKey: GET /webhook
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${JoyInboxLambdaIntegration}"
+
+  MetaWebhookEventRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref JoyInboxHttpApi
+      RouteKey: POST /webhook
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${JoyInboxLambdaIntegration}"
+
+  RazorpayWebhookRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref JoyInboxHttpApi
+      RouteKey: POST /razorpay/webhook
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${JoyInboxLambdaIntegration}"
+
+  DefaultStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref JoyInboxHttpApi
+      StageName: "$default"
+      AutoDeploy: true
+
+  AllowHttpApiInvokeExistingLambda:
+    Type: AWS::Lambda::Permission
+    Properties:
+      Action: lambda:InvokeFunction
+      FunctionName: !Ref ExistingLambdaArn
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub "arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${JoyInboxHttpApi}/*/*/*"
+
+Outputs:
+  ApiId:
+    Description: HTTP API identifier.
+    Value: !Ref JoyInboxHttpApi
+  ApiBaseUrl:
+    Description: Set this URL as the frontend VITE_API_BASE_URL.
+    Value: !Sub "https://${JoyInboxHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"

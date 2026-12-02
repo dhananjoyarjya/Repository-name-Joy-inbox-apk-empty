@@ -1,6 +1,7 @@
 const { putMediaObject, deleteMediaObject, createMessageMediaDownloadUrl } = require("./awsStorage");
 const { getTenantWhatsAppCredentials } = require("./whatsappConnections");
 const { isLegacyOwnerWorkspace } = require("./owner");
+const { getTenantRetentionDays } = require("./retentionPolicy");
 const GRAPH_API_VERSION = process.env.GRAPH_API_VERSION || "v26.0";
 const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 const MAX_INCOMING_BYTES = 16 * 1024 * 1024;
@@ -93,7 +94,8 @@ async function saveMessageMedia(tenantId, chatId, messageId, buffer, mimeType, f
   const normalizedType = validateMedia(mimeType, buffer.length, MAX_INCOMING_BYTES);
   validateMediaContent(normalizedType, buffer);
   const storagePath = "tenants/" + tenantId + "/messages/" + safeChatId + "/" + safeMessageId;
-  const stored = await putMediaObject({ key: storagePath, buffer, contentType: normalizedType, filename });
+  const retentionDays = await getTenantRetentionDays(tenantId);
+  const stored = await putMediaObject({ key: storagePath, buffer, contentType: normalizedType, filename, retentionDays });
   return stored;
 }
 

@@ -15,6 +15,8 @@ const {
   CopyObjectCommand,
   GetObjectCommand,
   DeleteObjectCommand,
+  GetObjectTaggingCommand,
+  PutObjectTaggingCommand,
 } = require("@aws-sdk/client-s3");
 const { getSignedUrl } = require("@aws-sdk/s3-request-presigner");
 
@@ -181,14 +183,23 @@ async function createMessageMediaDownloadUrl(key) {
   return { downloadUrl: await getSignedUrl(s3Client, command, { expiresIn: 300 }), expiresIn: 300 };
 }
 
-async function putMediaObject({ key, buffer, contentType, filename }) {
+async function putMediaObject({ key, buffer, contentType, filename, retentionDays }) {
   if (typeof key !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key) || !Buffer.isBuffer(buffer) || !buffer.length) throw new TypeError("A valid media object is required.");
-  await s3Client.send(new PutObjectCommand({ Bucket: MEDIA_BUCKET, Key: key, Body: buffer, ContentType: contentType, Metadata: { originalname: String(filename || "").slice(0, 180) } }));
+  if (![90, 180, 365].includes(retentionDays)) throw new TypeError("A supported media retention duration is required.");
+  await s3Client.send(new PutObjectCommand({
+    Bucket: MEDIA_BUCKET,
+    Key: key,
+    Body: buffer,
+    ContentType: contentType,
+    Metadata: { originalname: String(filename || "").slice(0, 180) },
+    Tagging: "retention-days=" + retentionDays
+  }));
   return { storagePath: key, mimeType: contentType, size: buffer.length };
 }
 
-async function putMediaObjectIfAbsent({ key, buffer, contentType, filename }) {
+async function putMediaObjectIfAbsent({ key, buffer, contentType, filename, retentionDays }) {
   if (typeof key !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key) || !Buffer.isBuffer(buffer) || !buffer.length) throw new TypeError("A valid media object is required.");
+  if (![90, 180, 365].includes(retentionDays)) throw new TypeError("A supported media retention duration is required.");
   try {
     await s3Client.send(new PutObjectCommand({
       Bucket: MEDIA_BUCKET,
@@ -196,6 +207,7 @@ async function putMediaObjectIfAbsent({ key, buffer, contentType, filename }) {
       Body: buffer,
       ContentType: contentType,
       Metadata: { originalname: String(filename || "").slice(0, 180) },
+      Tagging: "retention-days=" + retentionDays,
       IfNoneMatch: "*"
     }));
     return { storagePath: key, mimeType: contentType, size: buffer.length, created: true };
@@ -210,6 +222,20 @@ async function putMediaObjectIfAbsent({ key, buffer, contentType, filename }) {
 async function deleteMediaObject(key) {
   if (typeof key !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key)) return;
   await s3Client.send(new DeleteObjectCommand({ Bucket: MEDIA_BUCKET, Key: key }));
+}
+
+async function setMediaRetentionTag(key, retentionDays) {
+  if (typeof key !== "string" || !/^(?:messages|tenants\/[A-Za-z0-9_-]{1,128}\/messages)\/\d{6,20}\/[A-Za-z0-9_-]{1,180}$/.test(key) || ![90, 180, 365].includes(retentionDays)) {
+    throw new TypeError("A valid media key and retention duration are required.");
+  }
+  const existing = await s3Client.send(new GetObjectTaggingCommand({ Bucket: MEDIA_BUCKET, Key: key }));
+  const tags = (existing.TagSet || []).filter((tag) => tag.Key !== "retention-days");
+  tags.push({ Key: "retention-days", Value: String(retentionDays) });
+  await s3Client.send(new PutObjectTaggingCommand({
+    Bucket: MEDIA_BUCKET,
+    Key: key,
+    Tagging: { TagSet: tags }
+  }));
 }
 
 async function mediaObjectExists(key) {
@@ -255,6 +281,7 @@ module.exports = {
   putMediaObject,
   putMediaObjectIfAbsent,
   deleteMediaObject,
+  setMediaRetentionTag,
   mediaObjectExists,
   copyMediaObject
 };

@@ -92,9 +92,11 @@ test("WhatsApp media uploads use the tenant phone number and token", async (t) =
 test("legacy owner inbound media uses only the configured owner fallback token", async (t) => {
   const awsStorage = require("../src/awsStorage");
   const connections = require("../src/whatsappConnections");
+  const retentionPolicy = require("../src/retentionPolicy");
   const mediaPath = require.resolve("../src/media");
   const originalPut = awsStorage.putMediaObject;
   const originalGetCredentials = connections.getTenantWhatsAppCredentials;
+  const originalGetRetentionDays = retentionPolicy.getTenantRetentionDays;
   const originalFetch = global.fetch;
   const previousOwnerSub = process.env.COGNITO_OWNER_SUB;
   const previousToken = process.env.WHATSAPP_ACCESS_TOKEN;
@@ -104,6 +106,7 @@ test("legacy owner inbound media uses only the configured owner fallback token",
     storedObjects.push(object);
     return { storagePath: object.key, mimeType: object.contentType, size: object.buffer.length };
   };
+  retentionPolicy.getTenantRetentionDays = async () => 90;
   connections.getTenantWhatsAppCredentials = async () => {
     throw new Error("Legacy owner must not load a customer credential");
   };
@@ -125,6 +128,7 @@ test("legacy owner inbound media uses only the configured owner fallback token",
   t.after(() => {
     awsStorage.putMediaObject = originalPut;
     connections.getTenantWhatsAppCredentials = originalGetCredentials;
+    retentionPolicy.getTenantRetentionDays = originalGetRetentionDays;
     global.fetch = originalFetch;
     if (previousOwnerSub === undefined) delete process.env.COGNITO_OWNER_SUB;
     else process.env.COGNITO_OWNER_SUB = previousOwnerSub;

@@ -2,8 +2,17 @@
 
 const crypto = require("crypto");
 const repository = require("./awsRepository");
+const razorpaySecrets = require("./razorpaySecrets");
 const { getNamedRecord, saveNamedRecord, createNamedRecordIfAbsent } = repository;
 const { getPlan } = require("./subscriptionPolicy");
+
+const PLAN_SECRET_KEYS = Object.freeze({
+  lite: "RAZORPAY_PLAN_ID_LITE_MONTHLY",
+  starter: "RAZORPAY_PLAN_ID_STARTER_MONTHLY",
+  growth: "RAZORPAY_PLAN_ID_GROWTH_MONTHLY",
+  business: "RAZORPAY_PLAN_ID_BUSINESS_MONTHLY",
+  pro: "RAZORPAY_PLAN_ID_PRO_MONTHLY"
+});
 
 function isHexSignature(value) {
   return typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
@@ -13,8 +22,61 @@ function isRazorpayId(value) {
   return typeof value === "string" && /^[A-Za-z0-9_-]{1,128}$/.test(value);
 }
 
-function verifySubscriptionCheckout({ subscriptionId, paymentId, signature }) {
-  const secret = process.env.RAZORPAY_KEY_SECRET;
+function getEnvironmentRazorpayConfig() {
+  return {
+    mode: process.env.RAZORPAY_MODE || "test",
+    keyId: process.env.RAZORPAY_KEY_ID || "",
+    keySecret: process.env.RAZORPAY_KEY_SECRET || "",
+    webhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || "",
+    planIds: Object.fromEntries(Object.entries(PLAN_SECRET_KEYS).map(([planId, key]) => [planId, process.env[key] || ""]))
+  };
+}
+
+async function getRazorpayConfig() {
+  const secretId = process.env.RAZORPAY_SECRET_ID;
+  if (!secretId && process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    throw Object.assign(new Error("RAZORPAY_SECRET_ID must reference an AWS Secrets Manager secret in Lambda."), {
+      statusCode: 503,
+      code: "RAZORPAY_NOT_CONFIGURED"
+    });
+  }
+  const config = secretId
+    ? await razorpaySecrets.getRazorpaySecret(secretId)
+    : getEnvironmentRazorpayConfig();
+  const mode = String(config.mode || "test");
+  const keyId = String(config.keyId || "");
+  const keySecret = String(config.keySecret || "");
+  const webhookSecret = String(config.webhookSecret || "");
+  const planIds = config.planIds && typeof config.planIds === "object" && !Array.isArray(config.planIds)
+    ? config.planIds
+    : {};
+  const requestedMode = process.env.RAZORPAY_MODE || "test";
+
+  if (!["test", "live"].includes(mode)) {
+    throw Object.assign(new Error("Razorpay mode must be test or live."), { statusCode: 503, code: "RAZORPAY_NOT_CONFIGURED" });
+  }
+  if (mode !== requestedMode) {
+    throw Object.assign(new Error("Razorpay secret mode does not match RAZORPAY_MODE."), { statusCode: 503, code: "RAZORPAY_MODE_MISMATCH" });
+  }
+  if (mode === "live" && (process.env.RAZORPAY_MODE !== "live" || process.env.RAZORPAY_LIVE_ENABLED !== "true")) {
+    throw Object.assign(new Error("Razorpay live mode is disabled until explicitly approved."), { statusCode: 503, code: "RAZORPAY_LIVE_DISABLED" });
+  }
+  if (secretId && mode === "test" && keyId && !keyId.startsWith("rzp_test_")) {
+    throw Object.assign(new Error("A test Secrets Manager entry must contain a Razorpay test key."), { statusCode: 503, code: "RAZORPAY_MODE_MISMATCH" });
+  }
+  if (mode === "test" && keyId.startsWith("rzp_live_")) {
+    throw Object.assign(new Error("A live Razorpay key cannot be used while Razorpay is in test mode."), { statusCode: 503, code: "RAZORPAY_MODE_MISMATCH" });
+  }
+  if (mode === "live" && keyId && !keyId.startsWith("rzp_live_")) {
+    throw Object.assign(new Error("A test Razorpay key cannot be used while Razorpay is in live mode."), { statusCode: 503, code: "RAZORPAY_MODE_MISMATCH" });
+  }
+
+  return { mode, keyId, keySecret, webhookSecret, planIds };
+}
+
+async function verifySubscriptionCheckout({ subscriptionId, paymentId, signature }) {
+  const { keySecret } = await getRazorpayConfig();
+  const secret = keySecret;
   if (!secret || !isRazorpayId(subscriptionId) || !isRazorpayId(paymentId) || !isHexSignature(signature)) return false;
   const expected = crypto.createHmac("sha256", secret).update(paymentId + "|" + subscriptionId).digest("hex");
   const a = Buffer.from(expected, "hex");
@@ -26,15 +88,15 @@ async function verifyCheckoutWithRazorpay(subscriptionId, paymentId, planId, fet
   if (!isRazorpayId(subscriptionId) || !isRazorpayId(paymentId)) {
     throw Object.assign(new Error("Valid Razorpay subscription and payment IDs are required."), { statusCode: 400 });
   }
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  const config = await getRazorpayConfig();
+  const { keyId, keySecret } = config;
   if (!keyId || !keySecret) {
     const error = new Error("Razorpay keys are not configured.");
     error.statusCode = 503;
     error.code = "RAZORPAY_NOT_CONFIGURED";
     throw error;
   }
-  const expectedPlanId = planId ? monthlyPlanId(planId) : undefined;
+  const expectedPlanId = planId ? monthlyPlanId(planId, config) : undefined;
   if (planId && !expectedPlanId) {
     const error = new Error("The Razorpay plan for this subscription is not configured.");
     error.statusCode = 503;
@@ -64,8 +126,8 @@ async function verifyCheckoutWithRazorpay(subscriptionId, paymentId, planId, fet
   return { subscription, payment };
 }
 
-function verifyWebhookBody(rawBody, signature) {
-  const secret = process.env.RAZORPAY_WEBHOOK_SECRET;
+async function verifyWebhookBody(rawBody, signature) {
+  const { webhookSecret: secret } = await getRazorpayConfig();
   if (!secret || !Buffer.isBuffer(rawBody) || !isHexSignature(signature)) return false;
   const expected = crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
   const a = Buffer.from(expected, "hex");
@@ -73,16 +135,9 @@ function verifyWebhookBody(rawBody, signature) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-function monthlyPlanId(planId) {
+function monthlyPlanId(planId, config) {
   const plan = getPlan(planId);
-  const map = {
-    lite: "RAZORPAY_PLAN_ID_LITE_MONTHLY",
-    starter: "RAZORPAY_PLAN_ID_STARTER_MONTHLY",
-    growth: "RAZORPAY_PLAN_ID_GROWTH_MONTHLY",
-    business: "RAZORPAY_PLAN_ID_BUSINESS_MONTHLY",
-    pro: "RAZORPAY_PLAN_ID_PRO_MONTHLY"
-  };
-  return process.env[map[plan.id]];
+  return config.planIds[plan.id] || "";
 }
 
 async function createSubscription(tenantId, planId, interval = "monthly") {
@@ -92,9 +147,9 @@ async function createSubscription(tenantId, planId, interval = "monthly") {
     throw error;
   }
   const plan = getPlan(planId);
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  const razorpayPlanId = monthlyPlanId(plan.id);
+  const config = await getRazorpayConfig();
+  const { keyId, keySecret } = config;
+  const razorpayPlanId = monthlyPlanId(plan.id, config);
   if (!keyId || !keySecret || !razorpayPlanId) {
     const error = new Error("Razorpay monthly subscription plans are not configured.");
     error.statusCode = 503;
@@ -152,8 +207,7 @@ async function cancelSubscription(tenantId, cancelAtCycleEnd = true) {
     error.statusCode = 404;
     throw error;
   }
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  const { keyId, keySecret } = await getRazorpayConfig();
   if (!keyId || !keySecret) {
     const error = new Error("Razorpay keys are not configured.");
     error.statusCode = 503;
@@ -183,7 +237,7 @@ function webhookEventKey(rawBody) {
 }
 
 async function processVerifiedWebhook(rawBody, signature, providerEventId, persistence = repository) {
-  if (!verifyWebhookBody(rawBody, signature)) {
+  if (!await verifyWebhookBody(rawBody, signature)) {
     const error = new Error("Invalid Razorpay webhook signature.");
     error.statusCode = 401;
     throw error;

@@ -945,7 +945,7 @@ async function verifyRazorpayCheckoutApi(event) {
   }
   const subscriptionId = String(body.subscriptionId || "");
   const paymentId = String(body.paymentId || "");
-  const verified = verifySubscriptionCheckout({
+  const verified = await verifySubscriptionCheckout({
     subscriptionId,
     paymentId,
     signature: String(body.signature || "")

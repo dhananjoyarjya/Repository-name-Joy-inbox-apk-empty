@@ -18,12 +18,12 @@ test("Razorpay payment signature rejects a modified signature", () => {
   assert.equal(verifyRazorpaySignature("payment_123|subscription_123", "0".repeat(64), "test-secret"), false);
 });
 
-test("Razorpay subscription checkout verifies the documented payment/subscription HMAC", () => {
+test("Razorpay subscription checkout verifies the documented payment/subscription HMAC", async () => {
   process.env.RAZORPAY_KEY_SECRET = "test-secret";
   const signature = crypto.createHmac("sha256", "test-secret").update("payment_123|subscription_123").digest("hex");
-  assert.equal(verifySubscriptionCheckout({ subscriptionId: "subscription_123", paymentId: "payment_123", signature }), true);
-  assert.equal(verifySubscriptionCheckout({ subscriptionId: "subscription_123", paymentId: "payment_123", signature: "invalid" }), false);
-  assert.equal(verifySubscriptionCheckout({ subscriptionId: "subscription/123", paymentId: "payment_123", signature }), false);
+  assert.equal(await verifySubscriptionCheckout({ subscriptionId: "subscription_123", paymentId: "payment_123", signature }), true);
+  assert.equal(await verifySubscriptionCheckout({ subscriptionId: "subscription_123", paymentId: "payment_123", signature: "invalid" }), false);
+  assert.equal(await verifySubscriptionCheckout({ subscriptionId: "subscription/123", paymentId: "payment_123", signature }), false);
 });
 
 test("Razorpay checkout API verification requires a captured payment for the matching subscription", async () => {
@@ -67,13 +67,13 @@ test("Razorpay checkout verification fails closed when the merchant plan ID is m
   assert.equal(fetchCount, 0);
 });
 
-test("Razorpay webhook signature validates the raw body", () => {
+test("Razorpay webhook signature validates the raw body", async () => {
   process.env.RAZORPAY_WEBHOOK_SECRET = "test-webhook-secret";
   const raw = Buffer.from("{\"event\":\"subscription.activated\"}");
   const signature = crypto.createHmac("sha256", "test-webhook-secret").update(raw).digest("hex");
-  assert.equal(verifyWebhookBody(raw, signature), true);
-  assert.equal(verifyWebhookBody(Buffer.from(raw.toString() + " "), signature), false);
-  assert.equal(verifyWebhookBody(raw, "invalid"), false);
+  assert.equal(await verifyWebhookBody(raw, signature), true);
+  assert.equal(await verifyWebhookBody(Buffer.from(raw.toString() + " "), signature), false);
+  assert.equal(await verifyWebhookBody(raw, "invalid"), false);
 });
 
 test("Razorpay webhook retries deduplicate by raw signed payload", () => {

@@ -1,4 +1,5 @@
 const { getRecord, putRecord, createRecordIfAbsent, updateRecord, queryPartition, deleteRecord } = require("./awsStorage");
+const { getExpiryEpoch, getTenantRetentionDays } = require("./retentionPolicy");
 
 function ownerPartition(ownerId) {
   if (typeof ownerId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(ownerId)) throw new TypeError("A valid authenticated owner ID is required.");
@@ -35,7 +36,16 @@ async function getChat(ownerId, chatId) { return getRecord(ownerPartition(ownerI
 async function saveChat(ownerId, chatId, fields) {
   if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new TypeError("Chat fields are required.");
   const existing = await getChat(ownerId, chatId);
-  const item = { ...(existing || {}), ...fields, PK: ownerPartition(ownerId), SK: chatSortKey(chatId), entityType: "CHAT", chatId: normalizeChatId(chatId) };
+  const retentionDays = await getTenantRetentionDays(ownerId);
+  const item = {
+    ...(existing || {}),
+    ...fields,
+    PK: ownerPartition(ownerId),
+    SK: chatSortKey(chatId),
+    entityType: "CHAT",
+    chatId: normalizeChatId(chatId),
+    expiresAtEpoch: getExpiryEpoch(fields.lastMessageAt || existing?.lastMessageAt, retentionDays)
+  };
   await putRecord(item);
   return item;
 }
@@ -61,7 +71,8 @@ async function saveMessage(ownerId, chatId, message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) throw new TypeError("A message object is required.");
   const messageId = message.messageId || message.id;
   const timestamp = message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp || Date.now());
-  const item = { ...message, PK: ownerPartition(ownerId), SK: messageSortKey(chatId, timestamp, messageId), entityType: "MESSAGE", chatId: normalizeChatId(chatId), messageId, timestamp: timestamp.toISOString() };
+  const retentionDays = await getTenantRetentionDays(ownerId);
+  const item = { ...message, PK: ownerPartition(ownerId), SK: messageSortKey(chatId, timestamp, messageId), entityType: "MESSAGE", chatId: normalizeChatId(chatId), messageId, timestamp: timestamp.toISOString(), expiresAtEpoch: getExpiryEpoch(timestamp, retentionDays) };
   await putRecord(item);
   return item;
 }
@@ -70,9 +81,10 @@ async function saveMessageIfAbsent(ownerId, chatId, message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) throw new TypeError("A message object is required.");
   const messageId = message.messageId || message.id;
   const timestamp = message.timestamp instanceof Date ? message.timestamp : new Date(message.timestamp || Date.now());
+  const retentionDays = await getTenantRetentionDays(ownerId);
   const PK = ownerPartition(ownerId);
   const SK = messageSortKey(chatId, timestamp, messageId);
-  const item = { ...message, PK, SK, entityType: "MESSAGE", chatId: normalizeChatId(chatId), messageId, timestamp: timestamp.toISOString() };
+  const item = { ...message, PK, SK, entityType: "MESSAGE", chatId: normalizeChatId(chatId), messageId, timestamp: timestamp.toISOString(), expiresAtEpoch: getExpiryEpoch(timestamp, retentionDays) };
   const created = await createRecordIfAbsent(item);
   return { created, item };
 }
@@ -91,7 +103,14 @@ async function getDeletedChat(ownerId, chatId) {
 async function markChatDeleted(ownerId, chatId, fields = {}) {
   const PK = ownerPartition(ownerId);
   const SK = "DELETED#" + normalizeChatId(chatId);
-  await putRecord({ PK, SK, entityType: "DELETED_CHAT", ...fields });
+  const retentionDays = await getTenantRetentionDays(ownerId);
+  await putRecord({
+    PK,
+    SK,
+    entityType: "DELETED_CHAT",
+    ...fields,
+    expiresAtEpoch: getExpiryEpoch(fields.deletedAt, retentionDays)
+  });
 }
 
 async function claimSendRequest(ownerId, chatId, clientMessageId, payloadHash) {
@@ -159,6 +178,10 @@ async function saveNamedRecord(ownerId, kind, id, fields, options = {}) {
   const current = await getRecord(PK, SK);
   if (options.createOnly && current) { const error = new Error("This record already exists."); error.statusCode = 409; throw error; }
   const item = { ...(current || {}), ...fields, PK, SK, entityType: kind, id };
+  if (kind === "NOTE") {
+    const retentionDays = await getTenantRetentionDays(ownerId);
+    item.expiresAtEpoch = getExpiryEpoch(fields.createdAt || current?.createdAt, retentionDays);
+  }
   await putRecord(item);
   return item;
 }

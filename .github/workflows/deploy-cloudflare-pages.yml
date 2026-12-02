@@ -1,0 +1,106 @@
+name: Deploy Joy Inbox to Cloudflare Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "frontend/**"
+      - ".github/workflows/deploy-cloudflare-pages.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloudflare-pages-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || vars.CLOUDFLARE_AUTO_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Validate production build configuration
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_PAGES_PROJECT_NAME: ${{ vars.CLOUDFLARE_PAGES_PROJECT_NAME }}
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_COGNITO_DOMAIN: ${{ vars.VITE_COGNITO_DOMAIN }}
+          VITE_COGNITO_APP_CLIENT_ID: ${{ vars.VITE_COGNITO_APP_CLIENT_ID }}
+          VITE_COGNITO_REDIRECT_URI: ${{ vars.VITE_COGNITO_REDIRECT_URI }}
+          VITE_META_APP_ID: ${{ vars.VITE_META_APP_ID }}
+          VITE_META_EMBEDDED_SIGNUP_CONFIG_ID: ${{ vars.VITE_META_EMBEDDED_SIGNUP_CONFIG_ID }}
+          VITE_META_GRAPH_API_VERSION: ${{ vars.VITE_META_GRAPH_API_VERSION }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+        run: |
+          set -eu
+          for value in \
+            "$CLOUDFLARE_ACCOUNT_ID" \
+            "$CLOUDFLARE_PAGES_PROJECT_NAME" \
+            "$VITE_API_BASE_URL" \
+            "$VITE_COGNITO_DOMAIN" \
+            "$VITE_COGNITO_APP_CLIENT_ID" \
+            "$VITE_COGNITO_REDIRECT_URI" \
+            "$VITE_META_APP_ID" \
+            "$VITE_META_EMBEDDED_SIGNUP_CONFIG_ID" \
+            "$VITE_META_GRAPH_API_VERSION" \
+            "$VITE_FIREBASE_API_KEY" \
+            "$VITE_FIREBASE_PROJECT_ID" \
+            "$VITE_FIREBASE_MESSAGING_SENDER_ID" \
+            "$VITE_FIREBASE_APP_ID"; do
+            if [ -z "$value" ]; then
+              echo "A required Cloudflare production variable is missing."
+              exit 1
+            fi
+          done
+
+      - name: Run frontend tests
+        working-directory: frontend
+        run: npm test
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+        env:
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL }}
+          VITE_COGNITO_DOMAIN: ${{ vars.VITE_COGNITO_DOMAIN }}
+          VITE_COGNITO_APP_CLIENT_ID: ${{ vars.VITE_COGNITO_APP_CLIENT_ID }}
+          VITE_COGNITO_REDIRECT_URI: ${{ vars.VITE_COGNITO_REDIRECT_URI }}
+          VITE_COGNITO_OWNER_SUB: ${{ vars.VITE_COGNITO_OWNER_SUB }}
+          VITE_META_APP_ID: ${{ vars.VITE_META_APP_ID }}
+          VITE_META_EMBEDDED_SIGNUP_CONFIG_ID: ${{ vars.VITE_META_EMBEDDED_SIGNUP_CONFIG_ID }}
+          VITE_META_GRAPH_API_VERSION: ${{ vars.VITE_META_GRAPH_API_VERSION }}
+          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
+          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
+          VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ vars.VITE_FIREBASE_MESSAGING_SENDER_ID }}
+          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_VAPID_KEY: ${{ vars.VITE_FIREBASE_VAPID_KEY }}
+
+      - name: Deploy production assets to Cloudflare Pages
+        uses: cloudflare/wrangler-action@v3
+        env:
+          CLOUDFLARE_PAGES_PROJECT_NAME: ${{ vars.CLOUDFLARE_PAGES_PROJECT_NAME }}
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy frontend/dist --project-name="$CLOUDFLARE_PAGES_PROJECT_NAME" --branch=main
