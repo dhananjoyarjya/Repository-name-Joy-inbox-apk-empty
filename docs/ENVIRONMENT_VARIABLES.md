@@ -71,13 +71,15 @@ The source supports subscription creation, recurring billing through Razorpay Su
 | `VITE_META_APP_ID` | Public | Owner's Meta App ID |
 | `VITE_META_EMBEDDED_SIGNUP_CONFIG_ID` | Public | Owner-created Embedded Signup configuration ID |
 | `VITE_META_GRAPH_API_VERSION` | Public | Must match a supported owner-approved version |
-| `VITE_FIREBASE_API_KEY` | Public web configuration; required for frontend startup | `AIzaSyDIAdHyStnITIdESAlSM_-tl18GuzpbIf0`; FCM |
-| `VITE_FIREBASE_PROJECT_ID` | Public web configuration; required for frontend startup | `project-5855e90b-5388-411f-a7c`; FCM |
-| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Public web configuration; required for frontend startup | `62360576370`; FCM |
-| `VITE_FIREBASE_APP_ID` | Public web configuration; required for frontend startup | `1:62360576370:web:beaebfe595691e39a27deb`; FCM |
-| `VITE_FIREBASE_VAPID_KEY` | Public web-push key | FCM only |
+| `VITE_FIREBASE_API_KEY` | Optional public web configuration; browser push notifications only | `AIzaSyDIAdHyStnITIdESAlSM_-tl18GuzpbIf0`; FCM |
+| `VITE_FIREBASE_PROJECT_ID` | Optional public web configuration; browser push notifications only | `project-5855e90b-5388-411f-a7c`; FCM |
+| `VITE_FIREBASE_MESSAGING_SENDER_ID` | Optional public web configuration; browser push notifications only | `62360576370`; FCM |
+| `VITE_FIREBASE_APP_ID` | Optional public web configuration; browser push notifications only | `1:62360576370:web:beaebfe595691e39a27deb`; FCM |
+| `VITE_FIREBASE_VAPID_KEY` | Optional public web-push key | FCM only |
 
-The Meta App ID/configuration ID are placeholders in `frontend/.env.example`; Embedded Signup remains unavailable until the owner supplies and verifies both. Never expose Meta App Secret, WhatsApp access tokens, Razorpay secrets, Firebase service-account credentials, or Cognito refresh tokens in frontend variables.
+Firebase web variables are optional and used only for browser push notifications. If push notifications are enabled, configure the Firebase web settings and VAPID key; without them, login and the dashboard continue to work, but browser push is unavailable. Authentication and all application data, APIs, files, and media remain on AWS. Never expose Meta App Secret, WhatsApp access tokens, Razorpay secrets, Firebase service-account credentials, or Cognito refresh tokens in frontend variables.
+
+The Meta App ID/configuration ID are placeholders in `frontend/.env.example`; Embedded Signup remains unavailable until the owner supplies and verifies both.
 
 The source reads `AWS_REGION`, `JOY_INBOX_TABLE`, and `JOY_INBOX_MEDIA_BUCKET` in the backend; it does not read `APP_AWS_REGION`, `DYNAMODB_TABLE`, or `S3_MEDIA_BUCKET`. The frontend consumes `VITE_COGNITO_APP_CLIENT_ID` and `VITE_COGNITO_OWNER_SUB`, while the backend consumes `COGNITO_USER_POOL_ID`, `COGNITO_APP_CLIENT_ID`, and `COGNITO_OWNER_SUB`. No code currently reads a `COGNITO_CUSTOMER_GROUP` setting; tenant authorization uses Cognito subjects and workspace records.
 
@@ -94,6 +96,6 @@ Configure the existing Pages project from Git:
 | Build output directory | `dist` |
 | Node.js version | `22` (`NODE_VERSION=22`) |
 
-Set the frontend `VITE_*` values above as **Production** build environment variables. `VITE_API_BASE_URL`, `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, and `VITE_FIREBASE_APP_ID` are checked by `frontend/src/main.tsx` at startup and must be present for the app to render. Add `VITE_FIREBASE_VAPID_KEY` if Web Push is enabled. Set the Cognito redirect URI to the Pages origin exactly, without a trailing slash, and register that identical URI as both the Cognito callback and sign-out URL. Set the same origin in Lambda `CORS_ORIGINS` and API Gateway CORS. Meta App/configuration IDs must be the real owner-provided values; the `.env.example` placeholders do not enable Embedded Signup.
+Set the frontend `VITE_*` values above as **Production** build environment variables. `VITE_API_BASE_URL` is required for the app to render. Firebase web configuration and `VITE_FIREBASE_VAPID_KEY` are optional and are only needed for browser push notifications. Set the Cognito redirect URI to the Pages origin exactly, without a trailing slash, and register that identical URI as both the Cognito callback and sign-out URL. Set the same origin in Lambda `CORS_ORIGINS` and API Gateway CORS. Meta App/configuration IDs must be the real owner-provided values; the `.env.example` placeholders do not enable Embedded Signup.
 
 The repository's GitHub Pages Actions workflows are separate from Cloudflare Pages and are not the Cloudflare deployment mechanism. The Cloudflare deploy workflow in `.github/workflows/deploy-cloudflare-pages.yml` supports manual dispatch; automatic deploys on pushes to `main` are disabled unless the repository Actions variable `CLOUDFLARE_AUTO_DEPLOY_ENABLED` is exactly `true`. Before enabling it, create a protected GitHub `production` environment and configure required reviewers in **GitHub → Settings → Environments → production**. Add environment variables `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_PAGES_PROJECT_NAME`, and every `VITE_*` setting above. In **Cloudflare Dashboard → My Profile → API Tokens → Create Token**, use the Cloudflare Pages deployment template (or a custom token with only **Account → Cloudflare Pages → Edit** for the selected account). Store it as GitHub environment secret `CLOUDFLARE_API_TOKEN`. Deploying from this workflow does not require Cloudflare's separate Git integration; avoid enabling a second automatic deploy path. The Pages URL can serve HTTP 200 even when the Git integration, project build settings, or production variables are not verified.

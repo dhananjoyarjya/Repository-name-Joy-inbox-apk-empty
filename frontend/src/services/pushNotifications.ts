@@ -1,5 +1,5 @@
 import { getMessaging, getToken, isSupported, onMessage } from "@firebase/messaging";
-import { auth, firebaseApp } from "../firebase/config";
+import { auth, getFirebaseApp } from "../firebase/config";
 
 const API_URL = import.meta.env.VITE_API_BASE_URL;
 const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY;
@@ -12,7 +12,7 @@ type FirebaseWebConfig = {
 };
 
 function firebaseWebConfig(): FirebaseWebConfig {
-  const options = firebaseApp.options;
+  const options = getFirebaseApp().options;
   if (
     !options.apiKey ||
     !options.projectId ||
@@ -90,7 +90,7 @@ async function requestFcmToken(): Promise<string> {
   }
 
   const serviceWorkerRegistration = await getMessagingServiceWorker();
-  const token = await getToken(getMessaging(firebaseApp), {
+  const token = await getToken(getMessaging(getFirebaseApp()), {
     vapidKey: VAPID_KEY,
     serviceWorkerRegistration,
   });
@@ -110,7 +110,7 @@ export async function listenForForegroundPushNotifications(): Promise<() => void
   }
 
   const serviceWorkerRegistration = await getMessagingServiceWorker();
-  return onMessage(getMessaging(firebaseApp), (payload) => {
+  return onMessage(getMessaging(getFirebaseApp()), (payload) => {
     const data = payload.data;
     if (
       data?.type !== "incoming_whatsapp_text" ||

@@ -5,11 +5,6 @@ import "./index.css";
 const root = ReactDOM.createRoot(document.getElementById("root")!);
 
 const requiredConfig = {
-  VITE_FIREBASE_API_KEY: import.meta.env.VITE_FIREBASE_API_KEY,
-  VITE_FIREBASE_PROJECT_ID: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  VITE_FIREBASE_MESSAGING_SENDER_ID:
-    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  VITE_FIREBASE_APP_ID: import.meta.env.VITE_FIREBASE_APP_ID,
   VITE_API_BASE_URL: import.meta.env.VITE_API_BASE_URL,
 };
 
@@ -50,7 +45,9 @@ if (missingConfig.length > 0) {
     .catch((error: unknown) => {
       console.error("JOY INBOX startup failed:", error);
       renderStartupError(
-        "The app failed while loading its startup modules. Check the browser console and confirm Cognito and Firebase Messaging configuration."
+        `The app failed while loading its startup modules: ${
+          error instanceof Error ? error.message : String(error)
+        }`
       );
     });
 }
